@@ -4,7 +4,7 @@
   "description": "A tiny web service used to practise the DevOps loop: code, test, containerise, CI.",
   "main": "src/server.js",
   "type": "commonjs",
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=22" },
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test \"test/**/*.test.js\""

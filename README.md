@@ -12,7 +12,7 @@ A tiny web service for practising the core DevOps loop:
 | `test/app.test.js` | Automated tests using Node's built-in test runner |
 | `Dockerfile` | Builds a small, non-root container image with a health check |
 | `docker-compose.yml` | Runs the container locally with one command |
-| `.github/workflows/ci.yml` | GitHub Actions: runs tests on Node 20 and 22, then builds and smoke-tests the image |
+| `.github/workflows/ci.yml` | GitHub Actions: runs tests on Node 22 and 24, then builds and smoke-tests the image |
 
 ## 1. Run it locally
 
