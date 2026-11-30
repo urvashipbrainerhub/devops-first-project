@@ -231,7 +231,7 @@ Microsoft-heavy companies).
 
 ## Part 4 — Portfolio projects (build these, put them on GitHub)
 
-1. [ ] **First DevOps project** (this repo): app + tests + Dockerfile + GitHub Actions CI
+1. [x] **First DevOps project** (this repo): app + tests + Dockerfile + GitHub Actions CI
 2. [ ] Add: push image to GitHub Container Registry from CI
 3. [ ] Deploy that image to a cloud service automatically
 4. [ ] Provision the cloud infrastructure with Terraform instead of clicking
@@ -270,7 +270,47 @@ run it, and what you learned.
 
 ---
 
-## Part 7 — Progress log
+## Part 7 — Everyday Git + CI workflow (commands I use)
+
+The everyday DevOps loop: **change code → review → commit → push → CI runs → read result → fix → repeat.**
+
+### 1. Review what changed before committing
+```
+git diff
+```
+- Shows every line you changed since the last commit.
+- Red lines starting with `-` = removed, green lines starting with `+` = added.
+- It opens in a scrolling viewer: **Space** = next page, **↑/↓** = scroll, **q** = quit.
+- Related: `git status` (which files changed), `git diff --stat` (short summary).
+
+### 2. Save and upload the change
+```
+git add -A
+git commit -m "CI: test on Node 22 and 24, update actions to v5"
+git push
+gh run watch
+```
+| Command | What it does |
+|---|---|
+| `git add -A` | Stages **all** changed, new and deleted files for the next commit |
+| `git commit -m "..."` | Saves a snapshot with a message describing **why** it changed |
+| `git push` | Uploads your commits to GitHub — this triggers the CI pipeline |
+| `gh run watch` | Shows the CI run live in the terminal until it finishes (pick the run if asked) |
+
+### 3. When CI fails
+```
+gh run list                     # list recent runs and their IDs
+gh run view <run-id>            # see which job/step failed
+gh run view <run-id> --log-failed   # show only the log of the failed step
+```
+Read the error, fix it locally, then repeat steps 1 and 2.
+
+Good commit messages: short, present tense, say what and why —
+e.g. `Fix health check timeout`, `CI: add Node 24 to test matrix`.
+
+---
+
+## Part 8 — Progress log
 
 | Date | What I did | Notes / problems |
 |---|---|---|
@@ -289,4 +329,5 @@ run it, and what you learned.
 | 2026-11-30 | First commit in `~/devops-first-project`: `git add -A` → `git status` → `git commit` | Commit `0d53fc9`, 12 files ✅ Lesson: from now on the Linux copy (`~/devops-first-project`) is the main one; the old Windows copy is out of date. Next: `gh auth login` and `gh repo create ... --push` |
 | 2026-11-30 | Installed GitHub CLI (`sudo apt install gh -y`, v2.46.0) and ran `gh auth login` (GitHub.com → HTTPS → Yes → web browser) | Error "Failed opening a web browser ... xdg-open ... not found" is normal in WSL — Ubuntu cannot open the Windows browser. Fix: open https://github.com/login/device yourself, enter the one-time code, then press Enter in the terminal. Each code works once; if you cancel with Ctrl+C, use the new code. Check with `gh auth status` |
 | 2026-11-30 | Created GitHub repo with `gh repo create devops-first-project --public --source=. --push`, pushed 2 commits | ✅ Code on GitHub. ❌ First CI runs FAILED. Debugged with `gh run view <id> --log-failed`: job `test (20)` said "Could not find test/**/*.test.js" — Node 20 does not understand glob patterns in `node --test` (Node 22 passed). Also warning: Node 20 is end-of-life. Fix: test on Node 22 and 24, require `node >=22`, update actions to `checkout@v5` / `setup-node@v5`. Lesson: CI catches problems that only happen on other versions — read the failed step log, fix, push again |
+| 2026-11-30 | Committed fix `aeb28cf`, `git push`, `gh run watch` | ✅ CI GREEN: `test (22)`, `test (24)` and `docker` (build image + smoke test `/health`) all passed. First complete CI pipeline working! |
 |  |  |  |
