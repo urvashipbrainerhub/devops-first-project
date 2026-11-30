@@ -1,0 +1,20 @@
+# Small, pinned base image
+FROM node:22-alpine
+
+ENV NODE_ENV=production
+WORKDIR /app
+
+# Copy manifest first so dependency layers cache well as the project grows
+COPY package.json ./
+COPY src ./src
+
+# Don't run as root inside the container
+USER node
+
+EXPOSE 3000
+
+# Docker marks the container unhealthy if /health stops answering
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+  CMD wget -qO- http://localhost:3000/health || exit 1
+
+CMD ["node", "src/server.js"]

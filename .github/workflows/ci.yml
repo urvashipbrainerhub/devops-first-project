@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - run: npm test
+
+  docker:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t devops-first-project:${{ github.sha }} .
+      - name: Smoke test the container
+        run: |
+          docker run -d --name app -p 3000:3000 devops-first-project:${{ github.sha }}
+          for i in $(seq 1 10); do
+            curl -fs http://localhost:3000/health && exit 0
+            sleep 1
+          done
+          docker logs app
+          exit 1
