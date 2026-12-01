@@ -2,6 +2,10 @@
 FROM node:22-alpine
 
 ENV NODE_ENV=production
+
+# CI passes the git commit SHA so /version shows exactly which commit is running
+ARG APP_VERSION
+ENV APP_VERSION=${APP_VERSION}
 WORKDIR /app
 
 # Copy manifest first so dependency layers cache well as the project grows
