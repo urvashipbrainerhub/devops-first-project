@@ -12,7 +12,7 @@ A tiny web service for practising the core DevOps loop:
 | `test/app.test.js` | Automated tests using Node's built-in test runner |
 | `Dockerfile` | Builds a small, non-root container image with a health check |
 | `docker-compose.yml` | Runs the container locally with one command |
-| `.github/workflows/ci.yml` | GitHub Actions: runs tests on Node 22 and 24, then builds and smoke-tests the image |
+| `.github/workflows/ci.yml` | GitHub Actions: runs tests on Node 22 and 24, builds and smoke-tests the image, then publishes it to GitHub Container Registry on every push to `main` |
 
 ## 1. Run it locally
 
@@ -41,9 +41,19 @@ docker compose down
    ```
 3. Open the **Actions** tab. Every push and pull request now runs the tests and builds the image.
 
+## 4. Run the published image
+
+Every push to `main` publishes the image to GitHub Container Registry with two tags:
+`latest` and `sha-<short commit>`.
+
+```bash
+docker pull ghcr.io/urvashipbrainerhub/devops-first-project:latest
+docker run --rm -p 3000:3000 ghcr.io/urvashipbrainerhub/devops-first-project:latest
+curl http://localhost:3000/version   # shows the commit SHA the image was built from
+```
+
 ## Next steps
 
-- Push the image to a registry (GitHub Container Registry) from CI
 - Deploy it (Render, Fly.io, Azure Container Apps, or a Kubernetes cluster)
 - Add linting and a coverage threshold to the pipeline
 - Add monitoring that calls `/health`
