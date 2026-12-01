@@ -12,7 +12,7 @@ A tiny web service for practising the core DevOps loop:
 | `test/app.test.js` | Automated tests using Node's built-in test runner |
 | `Dockerfile` | Builds a small, non-root container image with a health check |
 | `docker-compose.yml` | Runs the container locally with one command |
-| `.github/workflows/ci.yml` | GitHub Actions: runs tests on Node 22 and 24, builds and smoke-tests the image, then publishes it to GitHub Container Registry on every push to `main` |
+| `.github/workflows/ci.yml` | GitHub Actions: runs tests on Node 22 and 24, builds and smoke-tests the image, publishes it to GitHub Container Registry, then deploys it to Render on every push to `main` |
 
 ## 1. Run it locally
 
@@ -52,8 +52,19 @@ docker run --rm -p 3000:3000 ghcr.io/urvashipbrainerhub/devops-first-project:lat
 curl http://localhost:3000/version   # shows the commit SHA the image was built from
 ```
 
+## 5. Continuous deployment (Render)
+
+After `publish`, the `deploy` job asks Render to run the image tagged `sha-<commit>`,
+then polls the live `/version` until it reports that commit.
+
+Needs two settings in **GitHub → Settings → Secrets and variables → Actions**:
+
+| Name | Type | Value |
+|---|---|---|
+| `RENDER_DEPLOY_HOOK_URL` | Secret | Render service → Settings → Deploy Hook |
+| `RENDER_APP_URL` | Variable | The service URL, e.g. `https://devops-first-project.onrender.com` (no trailing `/`) |
+
 ## Next steps
 
-- Deploy it (Render, Fly.io, Azure Container Apps, or a Kubernetes cluster)
 - Add linting and a coverage threshold to the pipeline
 - Add monitoring that calls `/health`
