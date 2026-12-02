@@ -1,0 +1,71 @@
+name: Deploy
+
+# Reusable: ci.yml (staging, then production) and rollback.yml both call this,
+# so every deploy runs exactly the same steps.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: 'GitHub environment to deploy to (staging or production)'
+        required: true
+        type: string
+      sha:
+        description: 'Full commit SHA whose image (sha-<first 7>) should run'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    # The environment supplies its own secret/variable, and "production"
+    # waits here for a required reviewer to click Approve.
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ vars.RENDER_APP_URL }}
+    concurrency:
+      group: deploy-${{ inputs.environment }}   # one deploy per environment at a time
+      cancel-in-progress: false
+    env:
+      DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+      APP_URL: ${{ vars.RENDER_APP_URL }}
+      TARGET_ENV: ${{ inputs.environment }}
+      SHA: ${{ inputs.sha }}
+    steps:
+      - name: Check deploy settings exist
+        run: |
+          [ -n "$DEPLOY_HOOK" ] || { echo "::error::Secret RENDER_DEPLOY_HOOK_URL is not set for environment $TARGET_ENV"; exit 1; }
+          [ -n "$APP_URL" ]     || { echo "::error::Variable RENDER_APP_URL is not set for environment $TARGET_ENV"; exit 1; }
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::'$SHA' is not a full commit SHA"; exit 1; }
+
+      - name: Tell Render to deploy this commit's image
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY}:sha-${SHA::7}"
+          echo "Deploying $IMAGE to $TARGET_ENV"
+          curl -fsS --get --data-urlencode "imgURL=$IMAGE" "$DEPLOY_HOOK" -o /dev/null
+
+      - name: Wait until the site runs this commit
+        run: |
+          for i in $(seq 1 40); do
+            body=$(curl -fsS --max-time 30 "$APP_URL/version" || true)
+            live=$(jq -r '.version // empty' <<<"$body" 2>/dev/null || true)
+            env=$(jq -r '.environment // empty' <<<"$body" 2>/dev/null || true)
+            echo "Attempt $i: version=${live:-<no answer>} environment=${env:-<none>}"
+            if [ "$live" = "$SHA" ]; then
+              # Safety net: the URL must belong to the environment we meant to deploy.
+              # (Old images from before this check don't report an environment.)
+              if [ -n "$env" ] && [ "$env" != "$TARGET_ENV" ]; then
+                echo "::error::$APP_URL says it is '$env', expected '$TARGET_ENV'. Check APP_ENV on Render and this environment's secret/variable."
+                exit 1
+              fi
+              echo "Deployed $SHA to $TARGET_ENV ($APP_URL)"
+              curl -fsS "$APP_URL/health"; echo
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::$TARGET_ENV did not switch to $SHA within 10 minutes"
+          exit 1

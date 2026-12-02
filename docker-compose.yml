@@ -6,4 +6,5 @@ services:
       - "3000:3000"
     environment:
       - PORT=3000
+      - APP_ENV=local
     restart: unless-stopped
