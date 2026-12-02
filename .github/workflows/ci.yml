@@ -82,41 +82,20 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: APP_VERSION=${{ github.sha }}
 
-  # Deploys the exact image just published, then waits until the live site
-  # reports this commit on /version. Runs only when publish ran (pushes to main).
-  deploy:
+  # Every merge goes to staging first. Production uses the same image and
+  # waits for a reviewer to approve (rule set on the "production" environment).
+  deploy-staging:
     needs: publish
-    runs-on: ubuntu-latest
-    environment:
-      name: production
-      url: ${{ vars.RENDER_APP_URL }}
-    concurrency: production   # never run two deploys at the same time
-    env:
-      DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
-      APP_URL: ${{ vars.RENDER_APP_URL }}
-    steps:
-      - name: Check deploy settings exist
-        run: |
-          [ -n "$DEPLOY_HOOK" ] || { echo "::error::Secret RENDER_DEPLOY_HOOK_URL is not set"; exit 1; }
-          [ -n "$APP_URL" ]     || { echo "::error::Variable RENDER_APP_URL is not set"; exit 1; }
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: staging
+      sha: ${{ github.sha }}
+    secrets: inherit
 
-      - name: Tell Render to deploy this commit's image
-        run: |
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY}:sha-${GITHUB_SHA::7}"
-          echo "Deploying $IMAGE"
-          curl -fsS --get --data-urlencode "imgURL=$IMAGE" "$DEPLOY_HOOK" -o /dev/null
-
-      - name: Wait until the live site runs this commit
-        run: |
-          for i in $(seq 1 40); do
-            live=$(curl -fsS --max-time 30 "$APP_URL/version" | grep -o '"version":"[^"]*"' | cut -d'"' -f4 || true)
-            echo "Attempt $i: live version = ${live:-<no answer>}"
-            if [ "$live" = "$GITHUB_SHA" ]; then
-              echo "Deployed $GITHUB_SHA to $APP_URL"
-              curl -fsS "$APP_URL/health"; echo
-              exit 0
-            fi
-            sleep 15
-          done
-          echo "::error::Live site did not switch to $GITHUB_SHA within 10 minutes"
-          exit 1
+  deploy-production:
+    needs: deploy-staging
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: production
+      sha: ${{ github.sha }}
+    secrets: inherit

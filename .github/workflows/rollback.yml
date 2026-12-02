@@ -1,0 +1,66 @@
+name: Rollback
+
+# Run by hand: Actions → Rollback → Run workflow.
+# Re-deploys the image of an earlier commit. Nothing is rebuilt: the exact
+# image that ran before goes back. Production still needs your approval.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Commit to go back to (short or full SHA from main, e.g. 06dee9c)'
+        required: true
+        type: string
+      environment:
+        description: 'Where to roll back'
+        required: true
+        type: choice
+        options: [production, staging]
+        default: production
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read   # to look the image up in GHCR
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - name: Find the full commit SHA
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          INPUT_SHA=$(echo "$INPUT_SHA" | tr -d '[:space:]')
+          [[ "$INPUT_SHA" =~ ^[0-9a-fA-F]{7,40}$ ]] || { echo "::error::'$INPUT_SHA' is not a commit SHA"; exit 1; }
+          full=$(gh api "repos/$GITHUB_REPOSITORY/commits/$INPUT_SHA" --jq .sha) \
+            || { echo "::error::Commit $INPUT_SHA not found in this repo"; exit 1; }
+          echo "Rolling back to $full"
+          echo "sha=$full" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check an image exists for that commit
+        env:
+          SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY}:sha-${SHA::7}"
+          docker buildx imagetools inspect "$IMAGE" > /dev/null \
+            || { echo "::error::No image $IMAGE. Only commits merged to main since the GHCR step have images."; exit 1; }
+          echo "Found $IMAGE"
+
+  deploy:
+    needs: check
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: ${{ inputs.environment }}
+      sha: ${{ needs.check.outputs.sha }}
+    secrets: inherit

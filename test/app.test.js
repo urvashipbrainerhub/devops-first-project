@@ -39,3 +39,28 @@ test('POST is rejected with 405', async () => {
   const res = await fetch(`${base}/`, { method: 'POST' });
   assert.equal(res.status, 405);
 });
+
+test('GET /version says "local" when APP_ENV is not set', async () => {
+  const saved = process.env.APP_ENV;
+  delete process.env.APP_ENV;
+  try {
+    const app = createApp().listen(0);
+    await new Promise((r) => app.once('listening', r));
+    const body = await (await fetch(`http://localhost:${app.address().port}/version`)).json();
+    app.close();
+    assert.equal(body.environment, 'local');
+  } finally {
+    if (saved !== undefined) process.env.APP_ENV = saved;
+  }
+});
+
+test('GET /version and / report the environment they run in', async () => {
+  const app = createApp({ environment: 'staging' }).listen(0);
+  await new Promise((r) => app.once('listening', r));
+  const port = app.address().port;
+  const version = await (await fetch(`http://localhost:${port}/version`)).json();
+  const home = await (await fetch(`http://localhost:${port}/`)).json();
+  app.close();
+  assert.equal(version.environment, 'staging');
+  assert.equal(home.environment, 'staging');
+});

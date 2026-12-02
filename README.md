@@ -52,17 +52,39 @@ docker run --rm -p 3000:3000 ghcr.io/urvashipbrainerhub/devops-first-project:lat
 curl http://localhost:3000/version   # shows the commit SHA the image was built from
 ```
 
-## 5. Continuous deployment (Render)
+## 5. Continuous deployment: staging → production
 
-After `publish`, the `deploy` job asks Render to run the image tagged `sha-<commit>`,
-then polls the live `/version` until it reports that commit.
+Every merge to `main` builds **one** image, `ghcr.io/<repo>:sha-<commit>`, and promotes it:
 
-Needs two settings in **GitHub → Settings → Secrets and variables → Actions**:
+```
+publish → deploy-staging (automatic) → deploy-production (waits for your Approve)
+```
 
-| Name | Type | Value |
+Both deploys run [`deploy.yml`](.github/workflows/deploy.yml). It calls the environment's
+Render deploy hook, then polls `/version` until it reports the commit **and** the expected
+`environment`. That way a wrong URL or secret can't silently pass.
+
+| | Staging | Production |
 |---|---|---|
-| `RENDER_DEPLOY_HOOK_URL` | Secret | Render service → Settings → Deploy Hook |
-| `RENDER_APP_URL` | Variable | The service URL, e.g. `https://devops-first-project.onrender.com` (no trailing `/`) |
+| Render service env var | `APP_ENV=staging` | `APP_ENV=production` |
+| GitHub environment | `staging` | `production` + **Required reviewers** |
+| Secret `RENDER_DEPLOY_HOOK_URL` | staging service's Deploy Hook | production service's Deploy Hook |
+| Variable `RENDER_APP_URL` | staging URL (no trailing `/`) | production URL (no trailing `/`) |
+
+Secrets and variables live on each **environment** (Settings → Environments), not at repo level.
+The names match, so the same workflow picks the right one.
+
+`/version` shows where you are:
+
+```json
+{ "version": "06dee9c…", "environment": "staging" }
+```
+
+## 6. Rollback
+
+**Actions → Rollback → Run workflow**, then enter a commit SHA from `main` (short is fine) and pick the environment.
+It checks that the image `sha-<commit>` exists in GHCR, then redeploys **that exact image**.
+Nothing is rebuilt. Production rollbacks also need approval. The next merge to `main` deploys forward again.
 
 ## Next steps
 
