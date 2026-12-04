@@ -1,13 +1,20 @@
 {
   "name": "devops-first-project",
   "version": "1.0.0",
-  "description": "A tiny web service used to practise the DevOps loop: code, test, containerise, CI.",
+  "description": "Journal web app used to practise the DevOps loop: code, test, containerise, CI/CD, environments, a managed database.",
   "main": "src/server.js",
   "type": "commonjs",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test \"test/**/*.test.js\""
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "bcryptjs": "3.0.3",
+    "pg": "8.23.1",
+    "quill": "2.0.3"
+  }
 }

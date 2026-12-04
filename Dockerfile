@@ -8,8 +8,10 @@ ARG APP_VERSION
 ENV APP_VERSION=${APP_VERSION}
 WORKDIR /app
 
-# Copy manifest first so dependency layers cache well as the project grows
-COPY package.json ./
+# Install dependencies first: this layer is cached until package-lock.json changes
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+
 COPY src ./src
 
 # Don't run as root inside the container

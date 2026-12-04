@@ -1,25 +1,32 @@
 # devops-first-project
 
-A tiny web service for practising the core DevOps loop:
-**code → test → containerise → automate with CI**.
+A personal **Journal** web app (owner login, rich-text entries, search, calendar) used to practise
+the DevOps loop: **code → test → containerise → CI → registry → staging → approval → production**,
+with a managed PostgreSQL database.
 
 ## What's inside
 
 | Path | Purpose |
 |---|---|
-| `src/app.js` | HTTP service with `/`, `/health` and `/version` endpoints (no dependencies) |
+| `src/app.js` | HTTP server and routes (Node's built-in `http`, no framework) |
 | `src/server.js` | Starts the server and shuts down cleanly on `SIGTERM` |
-| `test/app.test.js` | Automated tests using Node's built-in test runner |
-| `Dockerfile` | Builds a small, non-root container image with a health check |
-| `docker-compose.yml` | Runs the container locally with one command |
-| `.github/workflows/ci.yml` | GitHub Actions: runs tests on Node 22 and 24, builds and smoke-tests the image, publishes it to GitHub Container Registry, then deploys it to Render on every push to `main` |
+| `src/views.js` | HTML for every screen |
+| `src/db.js` | PostgreSQL: migrations, owner, sessions, entries |
+| `src/auth.js`, `src/delta.js` | bcrypt + login lockout; Quill Delta checks |
+| `src/insights.js` | Streaks, the year heatmap and #tag detection |
+| `src/public/` | CSS and the editor/viewer scripts |
+| `test/` | Tests with Node's built-in runner, against a real PostgreSQL |
+| `Dockerfile` | Small, non-root image with a health check |
+| `docker-compose.yml` | App + PostgreSQL locally with one command |
+| `.github/workflows/` | CI (tests, image build, smoke test, publish), deploy (staging → approval → production) and rollback |
 
 ## 1. Run it locally
 
 ```bash
-npm test     # run the tests
-npm start    # open http://localhost:3000/health
+docker compose up --build    # app + database, open http://localhost:3000
 ```
+
+The first visit opens `/setup` to create the owner account. For tests, see section 7.
 
 ## 2. Run it in a container
 
@@ -85,6 +92,62 @@ The names match, so the same workflow picks the right one.
 **Actions → Rollback → Run workflow**, then enter a commit SHA from `main` (short is fine) and pick the environment.
 It checks that the image `sha-<commit>` exists in GHCR, then redeploys **that exact image**.
 Nothing is rebuilt. Production rollbacks also need approval. The next merge to `main` deploys forward again.
+
+## 7. The Journal app
+
+| Screen | URL | What it does |
+|---|---|---|
+| Setup | `/setup` | First visit only: creates the **one** owner account (password hashed with bcrypt, cost 12). Closed for good afterwards |
+| Sign in | `/login` | Owner login. No password reset |
+| Journal | `/` | Entries newest first, search in titles and text, 20 per page |
+| Entry | `/entries/new`, `/entries/:id`, `…/edit`, `…/delete` | Date and time, title, and a rich-text body (Quill: headings, bold/italic/underline/strike, colours, lists, checklists, quotes, alignment) |
+| Calendar | `/calendar` | Month view marking days with entries, coloured by mood; pick a day to read or write |
+| Mood + #tags | entry form | Pick 😞🙁😐🙂😄; write `#work` anywhere and it becomes a tag you can filter by (`/?tag=work`) |
+| Home extras | `/` | Greeting, writing streak, **On this day** (same date in earlier years), tag list |
+| Insights | `/insights` | Current/longest streak, words written, a 12-month heatmap, mood over 30 days, top tags |
+| Trash | `/trash` | Soft-deleted entries, with Restore |
+| Backup | `/export.json` | Every entry (deleted ones too) as a JSON download |
+
+Public JSON endpoints: `/health` (liveness: the process answers), `/ready` (readiness: the database is
+reachable and migrated) and `/version` (commit + environment, used by the deploy job).
+
+**Data.** PostgreSQL. Each entry stores `body` (plain text, for search and previews) and `body_rich`
+(the Quill Delta JSON), plus a `uuid` id, `deleted_at` (soft delete) and `sync_status`, the same as the
+phone app. Entries are shown by rendering the Delta with a read-only Quill, never stored HTML. The server
+re-checks every Delta: only text and the toolbar's formats are kept, and `body` is rebuilt from it.
+Schema changes are numbered migrations in `src/db.js` that run once, at startup.
+
+**No third-party requests.** Quill is served from `/vendor/quill/` (out of `node_modules`), and the site
+uses system fonts. (`npm audit` reports a low-severity Quill advisory about its HTML *export*;
+this app never exports HTML.)
+
+**Security.** Session cookie is HttpOnly, SameSite=Lax, Secure on HTTPS, and expires after 8 hours. The
+database stores only a SHA-256 of it, so logging out really ends the session. 5 wrong passwords lock
+an IP for 15 minutes. Forms from other sites are refused (Origin check), every value is HTML-escaped, and
+a Content-Security-Policy allows scripts only from this site.
+
+### Running it
+
+```powershell
+docker compose up --build      # app on http://localhost:3000 + PostgreSQL 17 (data kept in a volume)
+```
+
+Tests need PostgreSQL (CI starts one automatically):
+
+```powershell
+docker compose up -d db
+$env:TEST_DATABASE_URL = "postgres://journal:journal@localhost:5433/journal"
+npm test
+```
+
+### Environment variables
+
+| Variable | Where | What |
+|---|---|---|
+| `DATABASE_URL` | Render (secret) | PostgreSQL connection string; a **different database** for staging and production |
+| `SETUP_CODE` | Render (secret) | Optional but recommended on a public URL: `/setup` asks for it, so a stranger can't claim the account first |
+| `APP_TIMEZONE` | Render | Time zone for "now" and "today", e.g. `Asia/Kolkata` (default `UTC`) |
+| `APP_ENV` | Render | `staging` or `production` |
 
 ## Next steps
 
