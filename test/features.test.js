@@ -2,7 +2,7 @@
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { streaks, heatmap, extractTags, greeting } = require('../src/insights');
-const { skipDb, testDb, start, setupOwner, delta } = require('./helpers');
+const { skipDb, testDb, start, signUp, delta } = require('./helpers');
 
 test('tags are found in text, lower-cased, without duplicates', () => {
   assert.deepEqual(extractTags('Trip with #Family to #goa-2026. #family again, mail a#b, url x.com/#anchor'), ['family', 'goa-2026']);
@@ -32,7 +32,7 @@ describe('journal features', { skip: skipDb }, () => {
   before(async () => {
     t = await testDb();
     app = await start({ db: t.db, timeZone: 'UTC', now: () => Date.parse('2026-12-03T08:00:00Z') });
-    cookie = await setupOwner(app);
+    cookie = await signUp(app);
   });
   after(async () => { await app.close(); await t.drop(); });
 
@@ -44,7 +44,7 @@ describe('journal features', { skip: skipDb }, () => {
 
   test('mood and #tags are saved and shown', async () => {
     const id = await save({ entry_at: '2026-12-02T20:00', title: 'Beach day', mood: '5', body_rich: delta('Swam with #Family at #goa') });
-    const row = await t.db.getEntry(id);
+    const row = await t.getEntry(id);
     assert.equal(row.mood, 5);
     assert.deepEqual(row.tags, ['family', 'goa']);
     const html = await (await app.get(`/entries/${id}`, cookie)).text();
@@ -52,7 +52,7 @@ describe('journal features', { skip: skipDb }, () => {
     assert.match(html, /href="\/\?tag=family"/);
     // a bad mood value is ignored, not stored
     const id2 = await save({ entry_at: '2026-12-01T20:00', title: 'Odd', mood: '9', body_rich: delta('x') });
-    assert.equal((await t.db.getEntry(id2)).mood, null);
+    assert.equal((await t.getEntry(id2)).mood, null);
   });
 
   test('filter by tag, and the tag list counts entries', async () => {
@@ -92,7 +92,7 @@ describe('journal features', { skip: skipDb }, () => {
     assert.match(html, /Oops/);
     const res = await app.post(`/entries/${id}/restore`, {}, { cookie });
     assert.equal(res.status, 303);
-    assert.equal((await t.db.getEntry(id)).title, 'Oops');
+    assert.equal((await t.getEntry(id)).title, 'Oops');
     html = await (await app.get('/trash', cookie)).text();
     assert.match(html, /The trash is empty/);
     assert.equal((await app.post(`/entries/${id}/restore`, {}, { cookie })).status, 404);
