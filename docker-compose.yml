@@ -5,6 +5,36 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - PORT=3000
-      - APP_ENV=local
+      PORT: "3000"
+      APP_ENV: local
+      APP_TIMEZONE: Asia/Kolkata
+      # Local-only database and password; the real ones live in Render, never in Git
+      DATABASE_URL: postgres://journal:journal@db:5432/journal
+    # Optional extras (e.g. GITHUB_TOKEN) from .env, which Git ignores
+    env_file:
+      - path: .env
+        required: false
+    depends_on:
+      db:
+        condition: service_healthy
     restart: unless-stopped
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: journal
+      POSTGRES_PASSWORD: journal
+      POSTGRES_DB: journal
+    ports:
+      - "127.0.0.1:5433:5432"   # only this PC can reach it (used by npm test)
+    volumes:
+      - pgdata:/var/lib/postgresql/data   # entries survive "docker compose down"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U journal -d journal"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:
