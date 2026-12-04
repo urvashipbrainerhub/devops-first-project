@@ -293,3 +293,12 @@ a.cal-cell:hover { border-color: var(--border); }
   .editor-wrap .ql-toolbar.ql-snow { top: 0; position: static; }
   .search .btn { display: none; }
 }
+
+/* ---------- account ---------- */
+.menu-who { margin: 2px 10px 6px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.account-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; align-items: start; }
+.account-grid .panel { margin-bottom: 0; }
+.account-grid .form { margin: 12px 0 0; }
+.account-grid .form .btn { align-self: flex-start; margin-top: 12px; }
+.panel.danger { border-color: color-mix(in srgb, var(--bad) 35%, var(--border)); }
+.panel.danger h2 { color: var(--bad); }

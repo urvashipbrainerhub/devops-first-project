@@ -1,7 +1,6 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
 const auth = require('./auth');
 const views = require('./views');
 const { cleanDelta, plainText, DeltaError } = require('./delta');
@@ -93,10 +92,17 @@ function readForm(req, limit) {
   });
 }
 
-const sameText = (a, b) => {
-  const h = (s) => crypto.createHash('sha256').update(String(s)).digest();
-  return crypto.timingSafeEqual(h(a), h(b));
-};
+// New accounts: 3–32 letters, digits, dot, dash or underscore. Passwords: 12–72 characters (72 is bcrypt's limit).
+function checkNewAccount(username, password, confirm) {
+  if (!/^[A-Za-z0-9._-]{3,32}$/.test(username)) return 'Username: 3–32 letters, numbers, dots, dashes or underscores.';
+  return checkNewPassword(password, confirm);
+}
+function checkNewPassword(password, confirm) {
+  if (password.length < 12) return 'Use a password of at least 12 characters.';
+  if (password.length > 72) return 'Use at most 72 characters (a bcrypt limit).';
+  if (password !== confirm) return 'The two passwords are not the same.';
+  return null;
+}
 
 // Wall-clock "now" in the journal's time zone, as "YYYY-MM-DDTHH:MM".
 function localNow(timeZone, now) {
@@ -113,8 +119,9 @@ function createApp(options = {}) {
   const env = process.env;
   const now = options.now || Date.now;
   const timeZone = options.timeZone || env.APP_TIMEZONE || 'UTC';
-  const setupCode = options.setupCode ?? env.SETUP_CODE ?? '';
-  const info = {
+  // SIGNUPS=closed stops new accounts (for example during abuse); existing users can still sign in.
+  const signupsOpen = options.signups ?? (env.SIGNUPS || 'open') !== 'closed';
+  const appInfo = {
     version,
     environment: options.environment || env.APP_ENV || 'local',
     repo: options.repo || env.APP_REPO || 'urvashipbrainerhub/devops-first-project',
@@ -123,6 +130,7 @@ function createApp(options = {}) {
 
   const db = options.db !== undefined ? options.db : env.DATABASE_URL ? createDb(env.DATABASE_URL) : null;
   const limiter = auth.createLoginLimiter({ now });
+  const signupLimiter = auth.createLoginLimiter({ max: 5, windowMs: 60 * 60 * 1000, now }); // 5 new accounts per IP per hour
 
   // Migrations run once; if the database is down, the next request tries again (at most every 10 s).
   let ready = null;
@@ -144,8 +152,8 @@ function createApp(options = {}) {
   const cookie = (req, value, maxAge) =>
     `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isHttps(req) ? '; Secure' : ''}`;
 
-  async function signIn(req, res) {
-    const token = await db.createSession(SESSION_MS);
+  async function signIn(req, res, userId) {
+    const token = await db.createSession(userId, SESSION_MS);
     return redirect(res, '/', { 'Set-Cookie': cookie(req, token, SESSION_MS / 1000) });
   }
 
@@ -171,8 +179,8 @@ function createApp(options = {}) {
     return { draft, entry: { entryAt, title, body, bodyRich, mood, tags } };
   }
 
-  async function entryOr404(id) {
-    const entry = UUID.test(id) ? await db.getEntry(id) : null;
+  async function entryOr404(j, id) {
+    const entry = UUID.test(id) ? await j.getEntry(id) : null;
     if (!entry) throw new HttpError(404, 'That entry does not exist or was deleted.');
     return entry;
   }
@@ -181,6 +189,7 @@ function createApp(options = {}) {
     const url = new URL(req.url, 'http://localhost');
     const { pathname } = url;
     const method = req.method;
+    let info = appInfo; // gets the username once someone is signed in
 
     // ----- public: Docker, Render and the deploy pipeline use these -----
     if (method === 'GET' && pathname === '/health') {
@@ -206,52 +215,56 @@ function createApp(options = {}) {
 
     // Everything below needs the database.
     await dbReady();
-    const owner = await db.getOwner();
     const token = readCookie(req, COOKIE);
-    const signedIn = Boolean(owner && token && (await db.sessionValid(token)));
+    const user = await db.sessionUser(token);
+    if (user) info = { ...appInfo, username: user.username };
 
-    // ----- first visit: create the one owner account -----
-    if (pathname === '/setup') {
-      if (owner) return redirect(res, signedIn ? '/' : '/login');
-      const needsCode = Boolean(setupCode);
-      if (method === 'GET') return sendHtml(res, 200, views.setupPage({ info, needsCode }));
+    // The old one-owner setup page now leads to sign up.
+    if (pathname === '/setup') return redirect(res, user ? '/' : '/signup');
+
+    // ----- create an account -----
+    if (pathname === '/signup') {
+      if (user) return redirect(res, '/');
+      const ip = clientIp(req);
+      if (!signupsOpen) return sendHtml(res, method === 'GET' ? 200 : 403, views.signupPage({ info, closed: true }));
+      if (method === 'GET') return sendHtml(res, 200, views.signupPage({ info }));
       const form = await readForm(req, 4096);
       const username = (form.get('username') || '').trim();
       const password = form.get('password') || '';
-      const fail = (error, status = 400) => sendHtml(res, status, views.setupPage({ info, needsCode, username, error }));
-      if (needsCode && !sameText(form.get('setup_code') || '', setupCode)) return fail('Wrong setup code.', 403);
-      if (!/^[\w.@-]{1,64}$/.test(username)) return fail('Username: 1–64 letters, numbers, dots, dashes or @.');
-      if (password.length < 12) return fail('Use a password of at least 12 characters.');
-      if (password.length > 72) return fail('Use at most 72 characters (a bcrypt limit).');
-      if (password !== form.get('confirm')) return fail('The two passwords are not the same.');
-      if (!(await db.createOwner(username, await auth.hashPassword(password)))) return redirect(res, '/login');
-      console.log('owner account created');
-      return signIn(req, res);
+      const fail = (error, status = 400) => sendHtml(res, status, views.signupPage({ info, username, error }));
+      const wait = signupLimiter.secondsLocked(ip);
+      if (wait) return fail(`Too many new accounts from your network. Try again in ${Math.ceil(wait / 60)} min.`, 429);
+      const problem = checkNewAccount(username, password, form.get('confirm') || '');
+      if (problem) return fail(problem);
+      const created = await db.createUser(username, await auth.hashPassword(password));
+      if (!created) return fail('That username is taken. Pick another one.', 409);
+      signupLimiter.fail(ip); // counts accounts made, not mistakes
+      console.log('user account created');
+      return signIn(req, res, created.id);
     }
-    if (!owner) return redirect(res, '/setup');
 
     // ----- sign in / out -----
     if (pathname === '/login') {
       if (method === 'GET') {
-        if (signedIn) return redirect(res, '/');
-        return sendHtml(res, 200, views.loginPage({ info, locked: limiter.secondsLocked(clientIp(req)) }));
+        if (user) return redirect(res, '/');
+        return sendHtml(res, 200, views.loginPage({ info, signupsOpen, deleted: url.searchParams.has('deleted'), locked: limiter.secondsLocked(clientIp(req)) }));
       }
       const ip = clientIp(req);
       const locked = limiter.secondsLocked(ip);
-      if (locked) return sendHtml(res, 429, views.loginPage({ info, locked }), { 'Retry-After': String(locked) });
+      if (locked) return sendHtml(res, 429, views.loginPage({ info, signupsOpen, locked }), { 'Retry-After': String(locked) });
       const form = await readForm(req, 4096);
       const username = (form.get('username') || '').trim();
-      const userOk = sameText(username, owner.username);
-      // Always run bcrypt, even for a wrong username, so the timing gives nothing away.
-      const passOk = await auth.verifyPassword(form.get('password') || '', userOk ? owner.password_hash : auth.DUMMY_HASH);
-      if (userOk && passOk) {
+      const found = username ? await db.findUser(username) : null;
+      // Always run bcrypt, even for an unknown username, so the timing gives nothing away.
+      const passOk = await auth.verifyPassword(form.get('password') || '', found ? found.password_hash : auth.DUMMY_HASH);
+      if (found && passOk) {
         limiter.reset(ip);
-        return signIn(req, res);
+        return signIn(req, res, found.id);
       }
       const left = limiter.fail(ip);
       const lockedNow = limiter.secondsLocked(ip);
       return sendHtml(res, lockedNow ? 429 : 401, views.loginPage({
-        info, username, locked: lockedNow,
+        info, signupsOpen, username, locked: lockedNow,
         error: `Wrong username or password.${left > 0 && left < 3 ? ` ${left} attempt${left === 1 ? '' : 's'} left.` : ''}`,
       }));
     }
@@ -261,9 +274,36 @@ function createApp(options = {}) {
       return redirect(res, '/login', { 'Set-Cookie': cookie(req, '', 0) });
     }
 
-    // ----- everything else: owner only -----
-    if (!signedIn) return method === 'GET' ? redirect(res, '/login') : sendJson(res, 401, { error: 'Sign in first' });
+    // ----- everything else: signed-in users, each in their own journal -----
+    if (!user) return method === 'GET' ? redirect(res, '/login') : sendJson(res, 401, { error: 'Sign in first' });
     const page = (status, html) => sendHtml(res, status, html);
+    const j = db.journal(user.id);
+
+    // ----- account: change password, delete account -----
+    if (pathname === '/account' && method === 'GET') {
+      const [account, totals] = await Promise.all([db.getUser(user.id), j.totals()]);
+      return page(200, views.accountPage({ info, account, totals, done: url.searchParams.get('done') }));
+    }
+    if (pathname === '/account/password' && method === 'POST') {
+      const form = await readForm(req, 4096);
+      const account = await db.getUser(user.id);
+      const fail = async (error, status = 400) => page(status, views.accountPage({ info, account, totals: await j.totals(), passwordError: error }));
+      if (!(await auth.verifyPassword(form.get('current') || '', account.password_hash))) return fail('Your current password is not right.', 403);
+      const problem = checkNewPassword(form.get('password') || '', form.get('confirm') || '');
+      if (problem) return fail(problem);
+      await db.changePassword(user.id, await auth.hashPassword(form.get('password')), token);
+      return redirect(res, '/account?done=password');
+    }
+    if (pathname === '/account/delete' && method === 'POST') {
+      const form = await readForm(req, 4096);
+      const account = await db.getUser(user.id);
+      const ok = form.get('confirm_username') === account.username
+        && (await auth.verifyPassword(form.get('password') || '', account.password_hash));
+      if (!ok) return page(403, views.accountPage({ info, account, totals: await j.totals(), deleteError: 'Type your username exactly and your current password.' }));
+      await db.deleteUser(user.id);
+      console.log('user account deleted');
+      return redirect(res, '/login?deleted=1', { 'Set-Cookie': cookie(req, '', 0) });
+    }
 
     const localNowStr = localNow(timeZone, now());
     const today = localNowStr.slice(0, 10);
@@ -274,10 +314,10 @@ function createApp(options = {}) {
       const tag = /^[\p{L}\p{M}\p{N}_-]{1,40}$/u.test(tagParam) ? tagParam : '';
       const pageNo = Math.max(1, parseInt(url.searchParams.get('page'), 10) || 1);
       const [result, onThisDay, tags, days] = await Promise.all([
-        db.listEntries({ q, tag, page: pageNo }),
-        db.onThisDay(today),
-        db.tagCounts(20),
-        db.activeDays(),
+        j.listEntries({ q, tag, page: pageNo }),
+        j.onThisDay(today),
+        j.tagCounts(20),
+        j.activeDays(),
       ]);
       const streak = insights.streaks(days.map((d) => d.day), today);
       const hero = { today, greeting: insights.greeting(Number(localNowStr.slice(11, 13))), ...streak };
@@ -286,7 +326,7 @@ function createApp(options = {}) {
 
     if (pathname === '/insights' && method === 'GET') {
       const since = insights.addDays(today, -29);
-      const [totals, days, moods, tags] = await Promise.all([db.totals(), db.activeDays(), db.moodCounts(since), db.tagCounts(30)]);
+      const [totals, days, moods, tags] = await Promise.all([j.totals(), j.activeDays(), j.moodCounts(since), j.tagCounts(30)]);
       const counts = Object.fromEntries(days.map((d) => [d.day, d.n]));
       const moodTotal = moods.reduce((s, m) => s + m.n, 0);
       const avgMood = moodTotal ? moods.reduce((s, m) => s + m.mood * m.n, 0) / moodTotal : 0;
@@ -299,12 +339,12 @@ function createApp(options = {}) {
     }
 
     if (pathname === '/trash' && method === 'GET') {
-      return page(200, views.trashPage({ info, now: now(), rows: await db.listTrash() }));
+      return page(200, views.trashPage({ info, now: now(), rows: await j.listTrash() }));
     }
 
     // Backup: every entry (deleted ones too) as JSON, downloaded as a file
     if (pathname === '/export.json' && method === 'GET') {
-      const entries = await db.exportAll();
+      const entries = await j.exportAll();
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Content-Disposition': `attachment; filename="journal-${today}.json"`,
@@ -316,7 +356,7 @@ function createApp(options = {}) {
 
     const restore = pathname.match(/^\/entries\/([^/]+)\/restore$/);
     if (restore && method === 'POST') {
-      if (!UUID.test(restore[1]) || !(await db.restoreEntry(restore[1]))) throw new HttpError(404, 'That entry is not in the trash.');
+      if (!UUID.test(restore[1]) || !(await j.restoreEntry(restore[1]))) throw new HttpError(404, 'That entry is not in the trash.');
       return redirect(res, `/entries/${restore[1]}?saved=1`);
     }
 
@@ -328,25 +368,25 @@ function createApp(options = {}) {
     if (pathname === '/entries' && method === 'POST') {
       const { draft, entry, error } = entryFromForm(await readForm(req, 1024 * 1024));
       if (error) return page(400, views.entryFormPage({ info, mode: 'new', entry: draft, error }));
-      const { id } = await db.createEntry(entry);
+      const { id } = await j.createEntry(entry);
       return redirect(res, `/entries/${id}?saved=1`);
     }
 
     const m = pathname.match(/^\/entries\/([^/]+)(\/edit|\/delete)?$/);
     if (m) {
       const [, id, action = ''] = m;
-      const entry = await entryOr404(id);
+      const entry = await entryOr404(j, id);
       if (method === 'GET' && action === '') return page(200, views.entryPage({ info, entry, saved: url.searchParams.has('saved') }));
       if (method === 'GET' && action === '/edit') return page(200, views.entryFormPage({ info, mode: 'edit', entry }));
       if (method === 'GET' && action === '/delete') return page(200, views.deletePage({ info, entry }));
       if (method === 'POST' && action === '') {
         const { draft, entry: changes, error } = entryFromForm(await readForm(req, 1024 * 1024));
         if (error) return page(400, views.entryFormPage({ info, mode: 'edit', entry: { ...draft, id }, error }));
-        await db.updateEntry(id, changes);
+        await j.updateEntry(id, changes);
         return redirect(res, `/entries/${id}?saved=1`);
       }
       if (method === 'POST' && action === '/delete') {
-        await db.softDeleteEntry(id);
+        await j.softDeleteEntry(id);
         return redirect(res, '/');
       }
       return sendJson(res, 405, { error: 'Method not allowed' });
@@ -361,8 +401,8 @@ function createApp(options = {}) {
       const monthKey = monthParam && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) ? monthParam : (selected || today).slice(0, 7);
       const [year, month] = monthKey.split('-').map(Number);
       const [days, dayEntries] = await Promise.all([
-        db.daysWithEntries(year, month),
-        selected ? db.entriesOnDay(selected) : [],
+        j.daysWithEntries(year, month),
+        selected ? j.entriesOnDay(selected) : [],
       ]);
       return page(200, views.calendarPage({ info, year, month, days, selected, dayEntries, today }));
     }
@@ -375,10 +415,10 @@ function createApp(options = {}) {
       if (res.headersSent) return res.destroy();
       if (err instanceof HttpError) {
         const titles = { 403: 'Blocked', 404: 'Not found', 413: 'Too large', 503: 'Journal unavailable' };
-        return sendHtml(res, err.status, views.messagePage({ info, title: titles[err.status] || 'Error', text: err.message }));
+        return sendHtml(res, err.status, views.messagePage({ info: appInfo, title: titles[err.status] || 'Error', text: err.message }));
       }
       console.error(err);
-      sendHtml(res, 500, views.messagePage({ info, title: 'Something went wrong', text: 'The error was logged on the server.' }));
+      sendHtml(res, 500, views.messagePage({ info: appInfo, title: 'Something went wrong', text: 'The error was logged on the server.' }));
     });
   });
   server.on('close', () => { if (db && options.db === undefined) db.close().catch(() => {}); });

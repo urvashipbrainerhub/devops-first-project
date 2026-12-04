@@ -1,9 +1,9 @@
-// First-visit setup, sign in, lockout and sign out, against a real PostgreSQL.
+// Sign up, sign in, lockout, sign out and the account page, against a real PostgreSQL.
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { skipDb, testDb, start, cookieFrom, OWNER, setupOwner } = require('./helpers');
+const { skipDb, testDb, start, cookieFrom, OWNER, signUp } = require('./helpers');
 
-describe('owner account', { skip: skipDb }, () => {
+describe('accounts', { skip: skipDb }, () => {
   let t;
   let app;
   before(async () => {
@@ -13,48 +13,55 @@ describe('owner account', { skip: skipDb }, () => {
   after(async () => { await app.close(); await t.drop(); });
 
   const from = (ip) => ({ 'x-forwarded-for': ip }); // separate IPs so lockouts don't mix
+  const form = (username, password, confirm = password) => ({ username, password, confirm });
 
-  test('before setup, every page leads to /setup', async () => {
-    for (const path of ['/', '/login', '/calendar']) {
-      const res = await app.get(path);
-      assert.equal(res.status, 303, path);
-      assert.equal(res.headers.get('location'), '/setup');
-    }
-    const page = await app.get('/setup');
-    assert.equal(page.status, 200);
-    assert.match(await page.text(), /Create your account/);
-  });
-
-  test('setup checks the password', async () => {
-    let res = await app.post('/setup', { username: 'owner', password: 'short', confirm: 'short' });
-    assert.equal(res.status, 400);
-    assert.match(await res.text(), /at least 12/);
-    res = await app.post('/setup', { username: 'owner', password: 'long enough pw 1', confirm: 'long enough pw 2' });
-    assert.match(await res.text(), /not the same/);
-  });
-
-  test('setup creates the one account, stores only a bcrypt hash, and signs in', async () => {
-    const cookie = await setupOwner(app);
-    const owner = await t.db.getOwner();
-    assert.equal(owner.username, 'owner');
-    assert.match(owner.password_hash, /^\$2[aby]\$12\$/);
-    assert.doesNotMatch(owner.password_hash, /correct horse/);
-    assert.equal((await app.get('/', cookie)).status, 200);
-  });
-
-  test('after setup, /setup is closed for good', async () => {
-    assert.equal((await app.get('/setup')).status, 303);
-    const res = await app.post('/setup', { username: 'intruder', password: 'another long one', confirm: 'another long one' });
-    assert.equal(res.status, 303);
-    assert.equal((await t.db.getOwner()).username, 'owner');
-  });
-
-  test('screens redirect to /login when signed out', async () => {
-    for (const path of ['/', '/calendar', '/entries/new', '/insights', '/trash', '/export.json']) {
+  test('signed out, every journal page leads to /login, which links to sign up', async () => {
+    for (const path of ['/', '/calendar', '/entries/new', '/insights', '/trash', '/export.json', '/account']) {
       const res = await app.get(path);
       assert.equal(res.status, 303, path);
       assert.equal(res.headers.get('location'), '/login');
     }
+    assert.match(await (await app.get('/login')).text(), /href="\/signup"/);
+    assert.equal((await app.get('/setup')).headers.get('location'), '/signup', 'old setup links still work');
+  });
+
+  test('sign up checks the username and password', async () => {
+    let res = await app.post('/signup', form('owner', 'short'), from('10.1.0.1'));
+    assert.equal(res.status, 400);
+    assert.match(await res.text(), /at least 12/);
+    res = await app.post('/signup', form('owner', 'long enough pw 1', 'long enough pw 2'), from('10.1.0.1'));
+    assert.match(await res.text(), /not the same/);
+    res = await app.post('/signup', form('a b', 'long enough pw 1'), from('10.1.0.1'));
+    assert.match(await res.text(), /3–32 letters/);
+  });
+
+  test('sign up creates an account, stores only a bcrypt hash, and signs in', async () => {
+    const cookie = await signUp(app);
+    const user = await t.db.findUser('owner');
+    assert.match(user.password_hash, /^\$2[aby]\$12\$/);
+    assert.doesNotMatch(user.password_hash, /correct horse/);
+    const home = await (await app.get('/', cookie)).text();
+    assert.match(home, /Signed in as <strong>owner<\/strong>/);
+  });
+
+  test('usernames are unique, whatever the capitals', async () => {
+    const res = await app.post('/signup', form('OWNER', 'another long one'), from('10.1.0.2'));
+    assert.equal(res.status, 409);
+    assert.match(await res.text(), /taken/);
+  });
+
+  test('many people can have accounts', async () => {
+    await signUp(app, { username: 'second.user', password: 'second user pw' });
+    const res = await app.post('/login', { username: 'Second.User', password: 'second user pw' }, from('10.0.0.3'));
+    assert.equal(res.status, 303, 'login ignores capitals in the username');
+  });
+
+  test('5 new accounts per network per hour', async () => {
+    const ip = from('10.2.0.1');
+    for (let i = 1; i <= 5; i++) assert.equal((await app.post('/signup', form(`bulk${i}`, 'bulk password 1'), ip)).status, 303);
+    const res = await app.post('/signup', form('bulk6', 'bulk password 1'), ip);
+    assert.equal(res.status, 429);
+    assert.equal(await t.db.findUser('bulk6'), null);
   });
 
   test('wrong password is refused; right one signs in with a safe cookie', async () => {
@@ -62,6 +69,8 @@ describe('owner account', { skip: skipDb }, () => {
     assert.equal(bad.status, 401);
     assert.match(await bad.text(), /Wrong username or password/);
     assert.equal(bad.headers.get('set-cookie'), null);
+    const unknown = await app.post('/login', { username: 'nobody', password: 'nope' }, from('10.0.0.1'));
+    assert.match(await unknown.text(), /Wrong username or password/, 'same message: no hint which usernames exist');
 
     const ok = await app.post('/login', OWNER, { ...from('10.0.0.2'), 'x-forwarded-proto': 'https' });
     assert.equal(ok.status, 303);
@@ -96,23 +105,37 @@ describe('owner account', { skip: skipDb }, () => {
     assert.match(res.headers.get('set-cookie'), /Max-Age=0/);
     assert.equal((await app.get('/', cookie)).status, 303, 'old cookie no longer works');
   });
+
+  test('changing the password needs the current one and signs out other devices', async () => {
+    const user = { username: 'mover', password: 'first password 1' };
+    const laptop = await signUp(app, user);
+    const phone = cookieFrom(await app.post('/login', user, from('10.0.0.9')));
+    const change = (current) => app.post('/account/password', { current, password: 'second password 2', confirm: 'second password 2' }, { cookie: laptop });
+
+    assert.equal((await change('wrong one')).status, 403);
+    const res = await change(user.password);
+    assert.equal(res.status, 303);
+    assert.match(await (await app.get('/account?done=password', laptop)).text(), /Password changed/);
+    assert.equal((await app.get('/', phone)).status, 303, 'the phone was signed out');
+    assert.equal((await app.post('/login', user, from('10.0.0.10'))).status, 401, 'old password no longer works');
+    assert.equal((await app.post('/login', { ...user, password: 'second password 2' }, from('10.0.0.10'))).status, 303);
+  });
 });
 
-describe('setup code', { skip: skipDb }, () => {
+describe('closed sign up', { skip: skipDb }, () => {
   let t;
   let app;
   before(async () => {
     t = await testDb();
-    app = await start({ db: t.db, setupCode: 'let-me-in-123' });
+    app = await start({ db: t.db, signups: false });
   });
   after(async () => { await app.close(); await t.drop(); });
 
-  test('when SETUP_CODE is set, /setup needs it', async () => {
-    assert.match(await (await app.get('/setup')).text(), /Setup code/);
-    const wrong = await app.post('/setup', { setup_code: 'guess', ...OWNER, confirm: OWNER.password });
-    assert.equal(wrong.status, 403);
-    assert.equal(await t.db.getOwner(), null);
-    const right = await app.post('/setup', { setup_code: 'let-me-in-123', ...OWNER, confirm: OWNER.password });
-    assert.equal(right.status, 303);
+  test('SIGNUPS=closed stops new accounts', async () => {
+    assert.match(await (await app.get('/signup')).text(), /Sign up is closed/);
+    const res = await app.post('/signup', { ...OWNER, confirm: OWNER.password });
+    assert.equal(res.status, 403);
+    assert.equal(await t.db.findUser(OWNER.username), null);
+    assert.doesNotMatch(await (await app.get('/login')).text(), /href="\/signup"/);
   });
 });

@@ -11,14 +11,16 @@ if (!DB_URL && process.env.CI) throw new Error('TEST_DATABASE_URL must be set in
 const skipDb = DB_URL ? false : 'set TEST_DATABASE_URL to run database tests';
 
 // Each test file gets its own empty schema, dropped afterwards.
-async function testDb() {
+async function testDb({ migrate = true } = {}) {
   const schema = `t_${crypto.randomBytes(6).toString('hex')}`;
   const admin = new Pool({ connectionString: DB_URL });
   await admin.query(`CREATE SCHEMA ${schema}`);
   const db = createDb(DB_URL, { schema });
-  await db.migrate();
+  if (migrate) await db.migrate();
   return {
     db,
+    // the raw row (any user), for checking what was stored; null once deleted
+    getEntry: async (id) => (await db.pool.query('SELECT * FROM entries WHERE id = $1 AND deleted_at IS NULL', [id])).rows[0] || null,
     async drop() {
       await db.close();
       await admin.query(`DROP SCHEMA ${schema} CASCADE`);
@@ -46,14 +48,16 @@ const cookieFrom = (res) => (res.headers.get('set-cookie') || '').split(';')[0];
 
 const OWNER = { username: 'owner', password: 'correct horse battery' };
 
-// Creates the owner through /setup and returns the signed-in cookie.
-async function setupOwner(app, headers = {}) {
-  const res = await app.post('/setup', { ...OWNER, confirm: OWNER.password }, headers);
-  if (res.status !== 303) throw new Error(`setup failed: ${res.status}`);
+// Creates an account through /signup and returns the signed-in cookie.
+// Each call uses its own made-up IP, so the 5-accounts-per-hour limit never gets in the way.
+let signups = 0;
+async function signUp(app, user = OWNER) {
+  const res = await app.post('/signup', { ...user, confirm: user.password }, { 'x-forwarded-for': `10.9.${Math.floor(signups / 250)}.${(signups++ % 250) + 1}` });
+  if (res.status !== 303) throw new Error(`sign up failed: ${res.status}`);
   return cookieFrom(res);
 }
 
 // A Quill Delta with one line of text
 const delta = (text, attributes) => JSON.stringify({ ops: [{ insert: text, ...(attributes ? { attributes } : {}) }, { insert: '\n' }] });
 
-module.exports = { skipDb, testDb, start, cookieFrom, OWNER, setupOwner, delta };
+module.exports = { skipDb, testDb, start, cookieFrom, OWNER, signUp, delta };

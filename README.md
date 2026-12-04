@@ -1,6 +1,6 @@
 # devops-first-project
 
-A personal **Journal** web app (owner login, rich-text entries, search, calendar) used to practise
+A multi-user **Journal** web app (sign up, private rich-text journals, search, calendar) used to practise
 the DevOps loop: **code → test → containerise → CI → registry → staging → approval → production**,
 with a managed PostgreSQL database.
 
@@ -11,7 +11,7 @@ with a managed PostgreSQL database.
 | `src/app.js` | HTTP server and routes (Node's built-in `http`, no framework) |
 | `src/server.js` | Starts the server and shuts down cleanly on `SIGTERM` |
 | `src/views.js` | HTML for every screen |
-| `src/db.js` | PostgreSQL: migrations, owner, sessions, entries |
+| `src/db.js` | PostgreSQL: migrations, users, sessions, and each user's entries |
 | `src/auth.js`, `src/delta.js` | bcrypt + login lockout; Quill Delta checks |
 | `src/insights.js` | Streaks, the year heatmap and #tag detection |
 | `src/public/` | CSS and the editor/viewer scripts |
@@ -26,7 +26,7 @@ with a managed PostgreSQL database.
 docker compose up --build    # app + database, open http://localhost:3000
 ```
 
-The first visit opens `/setup` to create the owner account. For tests, see section 7.
+Open `/signup` to create an account (as many as you like). For tests, see section 7.
 
 ## 2. Run it in a container
 
@@ -97,8 +97,9 @@ Nothing is rebuilt. Production rollbacks also need approval. The next merge to `
 
 | Screen | URL | What it does |
 |---|---|---|
-| Setup | `/setup` | First visit only: creates the **one** owner account (password hashed with bcrypt, cost 12). Closed for good afterwards |
-| Sign in | `/login` | Owner login. No password reset |
+| Sign up | `/signup` | Anyone can create an account (username unique ignoring capitals, password 12–72 characters, hashed with bcrypt cost 12). At most 5 new accounts per IP per hour; `SIGNUPS=closed` turns it off |
+| Sign in | `/login` | Each user signs in to **their own** journal. No password reset |
+| Account | `/account` | Change password (signs out your other devices) or delete the account with all its entries |
 | Journal | `/` | Entries newest first, search in titles and text, 20 per page |
 | Entry | `/entries/new`, `/entries/:id`, `…/edit`, `…/delete` | Date and time, title, and a rich-text body (Quill: headings, bold/italic/underline/strike, colours, lists, checklists, quotes, alignment) |
 | Calendar | `/calendar` | Month view marking days with entries, coloured by mood; pick a day to read or write |
@@ -106,7 +107,7 @@ Nothing is rebuilt. Production rollbacks also need approval. The next merge to `
 | Home extras | `/` | Greeting, writing streak, **On this day** (same date in earlier years), tag list |
 | Insights | `/insights` | Current/longest streak, words written, a 12-month heatmap, mood over 30 days, top tags |
 | Trash | `/trash` | Soft-deleted entries, with Restore |
-| Backup | `/export.json` | Every entry (deleted ones too) as a JSON download |
+| Backup | `/export.json` | All of **your** entries (deleted ones too) as a JSON download |
 
 Public JSON endpoints: `/health` (liveness: the process answers), `/ready` (readiness: the database is
 reachable and migrated) and `/version` (commit + environment, used by the deploy job).
@@ -116,6 +117,13 @@ reachable and migrated) and `/version` (commit + environment, used by the deploy
 phone app. Entries are shown by rendering the Delta with a read-only Quill, never stored HTML. The server
 re-checks every Delta: only text and the toolbar's formats are kept, and `body` is rebuilt from it.
 Schema changes are numbered migrations in `src/db.js` that run once, at startup.
+
+**Many users, private journals.** Every entry and session has a `user_id`. All journal queries go through
+`db.journal(userId)`, where each SQL statement starts with `user_id = $1`, so a user who guesses another
+user's entry id gets a 404 (`test/users.test.js` checks every screen). Deleting a user deletes their
+entries and sessions (`ON DELETE CASCADE`). Migration 3 turned the old single owner into the first user,
+keeping their entries and password. It is **not backwards compatible**: rolling back to an image from
+before it also needs the database restored (Neon → Backup & Restore) to a point before the deploy.
 
 **No third-party requests.** Quill is served from `/vendor/quill/` (out of `node_modules`), and the site
 uses system fonts. (`npm audit` reports a low-severity Quill advisory about its HTML *export*;
@@ -145,7 +153,7 @@ npm test
 | Variable | Where | What |
 |---|---|---|
 | `DATABASE_URL` | Render (secret) | PostgreSQL connection string; a **different database** for staging and production |
-| `SETUP_CODE` | Render (secret) | Optional but recommended on a public URL: `/setup` asks for it, so a stranger can't claim the account first |
+| `SIGNUPS` | Render | `closed` stops new accounts (existing users can still sign in). Default: open |
 | `APP_TIMEZONE` | Render | Time zone for "now" and "today", e.g. `Asia/Kolkata` (default `UTC`) |
 | `APP_ENV` | Render | `staging` or `production` |
 

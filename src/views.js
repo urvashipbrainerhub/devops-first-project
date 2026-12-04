@@ -52,6 +52,7 @@ const ICONS = {
   logout: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
   flame: '<path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-4 2.5-5.5.5 2 1.5 3 2.5 3.5 0-3-1-5.5 0-8z"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
   menu: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
 };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -86,6 +87,8 @@ function layout({ title, body, info, signedIn, active, bodyClass = '', editor = 
     <a class="btn btn-primary btn-sm" href="/entries/new">${icon('plus')}<span>New entry</span></a>
     <details class="menu"><summary class="btn btn-quiet btn-sm" aria-label="More">${icon('menu')}</summary>
       <div class="menu-list">
+        <p class="menu-who small muted">Signed in as <strong>${esc(info.username)}</strong></p>
+        <a href="/account"${active === '/account' ? ' aria-current="page"' : ''}>${icon('user')}Account</a>
         <a href="/trash"${active === '/trash' ? ' aria-current="page"' : ''}>${icon('trash')}Trash</a>
         <a href="/export.json">${icon('download')}Download backup</a>
         <form method="post" action="/logout"><button type="submit">${icon('logout')}Log out</button></form>
@@ -121,54 +124,95 @@ function pageHead(title, subtitle, right = '') {
 
 const alert = (kind, html) => (html ? `<div class="alert alert-${kind}" role="${kind === 'bad' ? 'alert' : 'status'}">${html}</div>` : '');
 
-// ---------- Setup and sign in ----------
+// ---------- Sign up and sign in ----------
+const formFields = (fields, off = '') => fields.map((f) => `<label for="${f.name}">${f.label}</label>
+    <input id="${f.name}" name="${f.name}" type="${f.type || 'text'}" autocomplete="${f.auto}" required${f.min ? ` minlength="${f.min}"` : ''}${f.max ? ` maxlength="${f.max}"` : ''} value="${esc(f.value || '')}"${f.focus ? ' autofocus' : ''}${off}>${f.hint ? `<span class="small muted">${f.hint}</span>` : ''}`).join('\n    ');
+
 function authCard({ info, heading, intro, notice, fields, button, foot, action, disabled }) {
   const off = disabled ? ' disabled' : '';
+  const form = fields ? `<form method="post" action="${action}" class="form">
+    ${formFields(fields, off)}
+    <button class="btn btn-primary btn-block" type="submit"${off}>${button}</button>
+  </form>` : '';
   const body = `<div class="login"><div class="login-card">
   <div class="login-brand">${BRAND}<span>Journal</span>${envBadge(info.environment)}</div>
   <h1>${heading}</h1>
   <p class="muted">${intro}</p>
   ${notice}
-  <form method="post" action="${action}" class="form">
-    ${fields.map((f) => `<label for="${f.name}">${f.label}</label>
-    <input id="${f.name}" name="${f.name}" type="${f.type || 'text'}" autocomplete="${f.auto}" required${f.min ? ` minlength="${f.min}"` : ''} value="${esc(f.value || '')}"${f.focus ? ' autofocus' : ''}${off}>${f.hint ? `<span class="small muted">${f.hint}</span>` : ''}`).join('\n    ')}
-    <button class="btn btn-primary btn-block" type="submit"${off}>${button}</button>
-  </form>
+  ${form}
   <p class="small muted">${foot}</p>
 </div></div>`;
   return layout({ title: heading, body, info, bodyClass: 'is-login' });
 }
 
-function setupPage({ info, error, username = '', needsCode }) {
-  const fields = [
-    ...(needsCode ? [{ name: 'setup_code', label: 'Setup code', type: 'password', auto: 'off', hint: 'The SETUP_CODE set on the server. It stops strangers from claiming this site first.', focus: true }] : []),
-    { name: 'username', label: 'Username', auto: 'username', value: username, focus: !needsCode },
-    { name: 'password', label: 'Password', type: 'password', auto: 'new-password', min: 12, hint: 'At least 12 characters.' },
-    { name: 'confirm', label: 'Password again', type: 'password', auto: 'new-password', min: 12 },
-  ];
+const NEW_PASSWORD = [
+  { name: 'password', label: 'Password', type: 'password', auto: 'new-password', min: 12, max: 72, hint: 'At least 12 characters. A short sentence is easy to remember.' },
+  { name: 'confirm', label: 'Password again', type: 'password', auto: 'new-password', min: 12, max: 72 },
+];
+
+function signupPage({ info, error, username = '', closed = false }) {
+  if (closed) {
+    return authCard({
+      info, heading: 'Sign up is closed', intro: 'This journal is not taking new accounts right now.',
+      notice: '', foot: 'Already have an account? <a href="/login">Sign in</a>',
+    });
+  }
   return authCard({
-    info, action: '/setup', button: 'Create account', heading: 'Create your account',
-    intro: 'This journal has one owner. You are setting it up for the first time.',
+    info, action: '/signup', button: 'Create account', heading: 'Start your journal',
+    intro: 'Your own private journal. Nobody else, not even other users of this site, can read it.',
     notice: alert('bad', error && esc(error)),
-    fields,
-    foot: '<strong>There is no password reset.</strong> Keep this password somewhere safe, such as a password manager.',
+    fields: [
+      { name: 'username', label: 'Username', auto: 'username', value: username, focus: true, min: 3, max: 32, hint: '3–32 letters, numbers, dots, dashes or underscores.' },
+      ...NEW_PASSWORD,
+    ],
+    foot: '<strong>There is no password reset.</strong> Keep your password in a password manager.<br>Already have an account? <a href="/login">Sign in</a>',
   });
 }
 
-function loginPage({ info, error, username = '', locked = 0 }) {
+function loginPage({ info, error, username = '', locked = 0, signupsOpen = true, deleted = false }) {
   const notice = locked
     ? alert('bad', `Too many wrong passwords. Try again in ${Math.ceil(locked / 60)} min.`)
-    : alert('bad', error && esc(error));
+    : alert('bad', error && esc(error)) || (deleted ? alert('ok', 'Your account and all its entries were deleted.') : '');
   return authCard({
     info, action: '/login', button: 'Sign in', heading: 'Welcome back', disabled: Boolean(locked),
-    intro: `Sign in to the <strong>${esc(info.environment)}</strong> journal.`,
+    intro: `Sign in to your <strong>${esc(info.environment)}</strong> journal.`,
     notice,
     fields: [
       { name: 'username', label: 'Username', auto: 'username', value: username, focus: !username },
       { name: 'password', label: 'Password', type: 'password', auto: 'current-password', focus: Boolean(username) },
     ],
-    foot: 'There is one owner account and no password reset.',
+    foot: signupsOpen ? 'New here? <a href="/signup">Create an account</a>' : 'There is no password reset.',
   });
+}
+
+// ---------- Account ----------
+function accountPage({ info, account, totals, done, passwordError, deleteError }) {
+  const joined = new Date(account.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const body = `${pageHead('Account', `Signed in as <strong>${esc(account.username)}</strong> · joined ${esc(joined)} · ${plural(totals.entries, 'entry', 'entries')}`)}
+<div class="account-grid">
+<section class="panel">
+  <h2>Change password</h2>
+  <p class="small muted">Your other devices are signed out afterwards.</p>
+  ${done === 'password' ? alert('ok', 'Password changed.') : ''}${alert('bad', passwordError && esc(passwordError))}
+  <form method="post" action="/account/password" class="form">
+    ${formFields([{ name: 'current', label: 'Current password', type: 'password', auto: 'current-password' }, ...NEW_PASSWORD.map((f) => ({ ...f, label: f.name === 'password' ? 'New password' : 'New password again' }))])}
+    <button class="btn btn-primary" type="submit">Change password</button>
+  </form>
+</section>
+<section class="panel danger">
+  <h2>Delete account</h2>
+  <p class="small muted">Deletes your account and <strong>all ${plural(totals.entries, 'entry', 'entries')}</strong>, including the trash. This can't be undone. <a href="/export.json">Download a backup</a> first.</p>
+  ${alert('bad', deleteError && esc(deleteError))}
+  <form method="post" action="/account/delete" class="form">
+    ${formFields([
+    { name: 'confirm_username', label: `Type your username (${esc(account.username)})`, auto: 'off' },
+    { name: 'password', label: 'Password', type: 'password', auto: 'current-password' },
+  ])}
+    <button class="btn btn-danger" type="submit">Delete my account</button>
+  </form>
+</section>
+</div>`;
+  return layout({ title: 'Account', body, info, signedIn: true, active: '/account' });
 }
 
 // ---------- Journal ----------
@@ -394,6 +438,6 @@ function messagePage({ info, signedIn = false, title, text }) {
 }
 
 module.exports = {
-  esc, setupPage, loginPage, journalPage, entryFormPage, entryPage, deletePage, trashPage, calendarPage,
+  esc, signupPage, loginPage, accountPage, journalPage, entryFormPage, entryPage, deletePage, trashPage, calendarPage,
   insightsPage, messagePage,
 };

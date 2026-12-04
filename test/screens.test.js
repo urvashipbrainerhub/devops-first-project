@@ -1,7 +1,7 @@
 // Journal entries, search and calendar, against a real PostgreSQL.
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { skipDb, testDb, start, setupOwner, delta } = require('./helpers');
+const { skipDb, testDb, start, signUp, delta } = require('./helpers');
 
 const UUID_PATH = /^\/entries\/([0-9a-f-]{36})\?saved=1$/;
 
@@ -17,7 +17,7 @@ describe('journal', { skip: skipDb }, () => {
       timeZone: 'Asia/Kolkata',
       now: () => Date.parse('2026-12-03T06:00:00Z'), // 11:30 in India
     });
-    cookie = await setupOwner(app);
+    cookie = await signUp(app);
   });
   after(async () => { await app.close(); await t.drop(); });
 
@@ -46,13 +46,13 @@ describe('journal', { skip: skipDb }, () => {
     assert.match(page, /"bold":true/, 'the Delta is embedded for the viewer');
     assert.match(page, /Thu, 3 Dec 2026/);
 
-    const row = await t.db.getEntry(id);
+    const row = await t.getEntry(id);
     assert.equal(row.body, 'Shipped the journal');
     assert.equal(row.sync_status, 'pending');
 
     assert.match(await (await app.get(`/entries/${id}/edit`, cookie)).text(), /Save changes/);
     assert.equal((await save({ entry_at: '2026-12-03T10:00', title: 'First day (edited)', body_rich: delta('More text') }, `/entries/${id}`)).status, 303);
-    assert.equal((await t.db.getEntry(id)).title, 'First day (edited)');
+    assert.equal((await t.getEntry(id)).title, 'First day (edited)');
 
     assert.match(await (await app.get(`/entries/${id}/delete`, cookie)).text(), /Move this entry to the trash\?/);
     assert.equal((await save({}, `/entries/${id}/delete`)).status, 303);
