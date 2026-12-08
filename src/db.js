@@ -59,6 +59,15 @@ const MIGRATIONS = [
    DELETE FROM sessions;                          -- everybody signs in once more
    ALTER TABLE sessions ADD COLUMN user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE;
    DROP TABLE owner;`,
+
+  // 4: one-time recovery codes (only their SHA-256 is stored), for a forgotten password
+  `CREATE TABLE recovery_codes (
+     user_id    uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+     code_hash  text NOT NULL,
+     created_at timestamptz NOT NULL DEFAULT now(),
+     used_at    timestamptz,
+     PRIMARY KEY (user_id, code_hash)
+   );`,
 ];
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -214,6 +223,44 @@ function createDb(connectionString, { schema } = {}) {
       await pool.query('UPDATE users SET password_hash = $2 WHERE id = $1', [userId, passwordHash]);
       await pool.query('DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2', [userId, sha256(keepToken || '')]);
     },
+    // ----- recovery codes (hashes in, never the codes themselves) -----
+    async replaceRecoveryCodes(userId, codeHashes) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('DELETE FROM recovery_codes WHERE user_id = $1', [userId]);
+        await client.query('INSERT INTO recovery_codes (user_id, code_hash) SELECT $1, unnest($2::text[])', [userId, codeHashes]);
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+    recoveryCodesLeft: async (userId) => (await one(
+      'SELECT count(*) FILTER (WHERE used_at IS NULL)::int AS left, count(*)::int AS total FROM recovery_codes WHERE user_id = $1', [userId])),
+    // Uses up one code and sets the new password in one step; every session of the user ends.
+    // false if the code is wrong or already used.
+    async recoverAccount(userId, codeHash, passwordHash) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const used = await client.query(
+          'UPDATE recovery_codes SET used_at = now() WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL', [userId, codeHash]);
+        if (!used.rowCount) { await client.query('ROLLBACK'); return false; }
+        await client.query('UPDATE users SET password_hash = $2 WHERE id = $1', [userId, passwordHash]);
+        await client.query('DELETE FROM sessions WHERE user_id = $1', [userId]);
+        await client.query('COMMIT');
+        return true;
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+
     // Removes the user; their entries and sessions go with them (ON DELETE CASCADE).
     deleteUser: (userId) => changed('DELETE FROM users WHERE id = $1', [userId]),
 

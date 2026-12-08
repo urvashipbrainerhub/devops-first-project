@@ -48,14 +48,17 @@ const ICONS = {
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
   trash: '<path d="M3 6h18M9 6V4h6v2M6 6l1 14h10l1-14"/>',
   restore: '<path d="M4 12a8 8 0 1 0 2.5-5.8"/><path d="M4 4v4h4"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>',
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   logout: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
   flame: '<path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-4 2.5-5.5.5 2 1.5 3 2.5 3.5 0-3-1-5.5 0-8z"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
   menu: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10.5 10.5 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
 };
-const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+const icon = (name) => `<svg class="icon icon-${name}" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 
 function envBadge(environment) {
   const known = ['staging', 'production', 'local'].includes(environment) ? environment : 'other';
@@ -79,6 +82,7 @@ const navLink = (active) => ([href, label, ic]) =>
 const BRAND = '<span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/></svg></span>';
 
 function layout({ title, body, info, signedIn, active, bodyClass = '', editor = false, scripts = [] }) {
+  const asset = (p) => `${p}?v=${esc(info.assetVersion)}`; // see ASSET_VERSION in app.js
   const header = signedIn
     ? `<header class="top"><div class="wrap bar">
   <a class="brand" href="/">${BRAND}<span>Journal</span></a>
@@ -95,8 +99,8 @@ function layout({ title, body, info, signedIn, active, bodyClass = '', editor = 
       </div></details></div>
 </div></header>`
     : '';
-  const quillCss = editor ? '<link rel="stylesheet" href="/vendor/quill/quill.snow.css">' : '';
-  const quillJs = editor ? '<script src="/vendor/quill/quill.js" defer></script>' : '';
+  const quillCss = editor ? `<link rel="stylesheet" href="${asset('/vendor/quill/quill.snow.css')}">` : '';
+  const quillJs = editor ? `<script src="${asset('/vendor/quill/quill.js')}" defer></script>` : '';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -104,8 +108,8 @@ function layout({ title, body, info, signedIn, active, bodyClass = '', editor = 
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>${esc(title)} · Journal</title>
-${quillCss}<link rel="stylesheet" href="/app.css">
-${quillJs}${scripts.map((s) => `<script src="${s}" defer></script>`).join('')}
+${quillCss}<link rel="stylesheet" href="${asset('/app.css')}">
+${quillJs}${['/password.js', ...scripts].map((s) => `<script src="${asset(s)}" defer></script>`).join('')}
 </head>
 <body class="${bodyClass}">
 ${header}
@@ -125,8 +129,15 @@ function pageHead(title, subtitle, right = '') {
 const alert = (kind, html) => (html ? `<div class="alert alert-${kind}" role="${kind === 'bad' ? 'alert' : 'status'}">${html}</div>` : '');
 
 // ---------- Sign up and sign in ----------
-const formFields = (fields, off = '') => fields.map((f) => `<label for="${f.name}">${f.label}</label>
-    <input id="${f.name}" name="${f.name}" type="${f.type || 'text'}" autocomplete="${f.auto}" required${f.min ? ` minlength="${f.min}"` : ''}${f.max ? ` maxlength="${f.max}"` : ''} value="${esc(f.value || '')}"${f.focus ? ' autofocus' : ''}${off}>${f.hint ? `<span class="small muted">${f.hint}</span>` : ''}`).join('\n    ');
+// Password fields get an eye button. It stays hidden until /password.js runs,
+// so without scripts there is no button that does nothing.
+const eyeButton = (off) => `<button class="pw-toggle" type="button" aria-label="Show password" aria-pressed="false" hidden${off}>${icon('eye')}${icon('eyeOff')}</button>`;
+const formFields = (fields, off = '') => fields.map((f) => {
+  const input = `<input id="${f.name}" name="${f.name}" type="${f.type || 'text'}" autocomplete="${f.auto}" required${f.min ? ` minlength="${f.min}"` : ''}${f.max ? ` maxlength="${f.max}"` : ''} value="${esc(f.value || '')}"${f.focus ? ' autofocus' : ''}${off}>`;
+  const field = f.type === 'password' ? `<span class="pw-wrap">${input}${eyeButton(off)}</span>` : input;
+  return `<label for="${f.name}">${f.label}</label>
+    ${field}${f.hint ? `<span class="small muted">${f.hint}</span>` : ''}`;
+}).join('\n    ');
 
 function authCard({ info, heading, intro, notice, fields, button, foot, action, disabled }) {
   const off = disabled ? ' disabled' : '';
@@ -181,15 +192,21 @@ function loginPage({ info, error, username = '', locked = 0, signupsOpen = true,
       { name: 'username', label: 'Username', auto: 'username', value: username, focus: !username },
       { name: 'password', label: 'Password', type: 'password', auto: 'current-password', focus: Boolean(username) },
     ],
-    foot: signupsOpen ? 'New here? <a href="/signup">Create an account</a>' : 'There is no password reset.',
+    foot: `<a href="/recover">Forgot your password?</a>${signupsOpen ? ' · New here? <a href="/signup">Create an account</a>' : ''}`,
   });
 }
 
 // ---------- Account ----------
-function accountPage({ info, account, totals, done, passwordError, deleteError }) {
+function accountPage({ info, account, totals, codes = { left: 0, total: 0 }, done, passwordError, deleteError }) {
   const joined = new Date(account.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
   const body = `${pageHead('Account', `Signed in as <strong>${esc(account.username)}</strong> · joined ${esc(joined)} · ${plural(totals.entries, 'entry', 'entries')}`)}
 <div class="account-grid">
+<section class="panel">
+  <h2>${icon('key')}Recovery codes</h2>
+  <p class="small muted">If you forget your password, one of these codes lets you set a new one.</p>
+  <p>${codes.total ? `<strong>${codes.left} of ${codes.total}</strong> codes left.` : '<strong>You have no recovery codes yet.</strong> Without them a forgotten password means a lost journal.'}</p>
+  <a class="btn${codes.left ? '' : ' btn-primary'}" href="/account/recovery">${codes.total ? 'Make new codes' : 'Create recovery codes'}</a>
+</section>
 <section class="panel">
   <h2>Change password</h2>
   <p class="small muted">Your other devices are signed out afterwards.</p>
@@ -215,6 +232,51 @@ function accountPage({ info, account, totals, done, passwordError, deleteError }
   return layout({ title: 'Account', body, info, signedIn: true, active: '/account' });
 }
 
+// ---------- Forgot password ----------
+function recoverPage({ info, error, username = '', locked = 0 }) {
+  const notice = locked
+    ? alert('bad', `Too many wrong tries. Try again in ${Math.ceil(locked / 60)} min.`)
+    : alert('bad', error && esc(error));
+  return authCard({
+    info, action: '/recover', button: 'Set new password', heading: 'Forgot your password?', disabled: Boolean(locked),
+    intro: 'Use one of the recovery codes you saved. Each code works once.',
+    notice,
+    fields: [
+      { name: 'username', label: 'Username', auto: 'username', value: username, focus: !username },
+      { name: 'code', label: 'Recovery code', auto: 'off', focus: Boolean(username), hint: 'Like K7QM-2XPA-9TRD-WH4C. Dashes and capitals don\'t matter.' },
+      ...NEW_PASSWORD.map((f) => ({ ...f, label: f.name === 'password' ? 'New password' : 'New password again' })),
+    ],
+    foot: 'No codes? Then the account can\'t be recovered: there is no reset by email. <a href="/login">Back to sign in</a>',
+  });
+}
+
+// Shows the new codes once (plain), or how many are left and a form to make new ones.
+function recoveryPage({ info, codes, plain = null, fresh = false, recovered = false, error }) {
+  let content;
+  if (plain) {
+    content = `${alert('warn', '<strong>Save these codes now.</strong> They are shown only this once. Put them in a password manager or print them. Your old codes no longer work.')}
+<ol class="codes">${plain.map((c) => `<li><code>${esc(c)}</code></li>`).join('')}</ol>
+<p class="small muted">Each code works once. When you run low, make new ones here.</p>
+<a class="btn btn-primary" href="/account">I have saved them</a>`;
+  } else {
+    const intro = recovered
+      ? alert('ok', `Password changed with a recovery code. That code is used up: ${plural(codes.left, 'code', 'codes')} left. Consider making new ones.`)
+      : fresh
+        ? alert('info', '<strong>Welcome!</strong> One last step: create recovery codes, so a forgotten password never locks you out.')
+        : '';
+    content = `${intro}
+<p>${codes.total ? `You have <strong>${codes.left} of ${codes.total}</strong> codes left. Making new ones replaces all of them.` : 'You have no recovery codes yet.'}</p>
+${alert('bad', error && esc(error))}
+<form method="post" action="/account/recovery" class="form narrow">
+  ${formFields([{ name: 'password', label: 'Your password', type: 'password', auto: 'current-password', focus: true }])}
+  <button class="btn btn-primary" type="submit">${icon('key')}${codes.total ? 'Make new codes' : 'Create recovery codes'}</button>
+</form>
+${fresh ? '<p class="small"><a href="/">Skip for now</a></p>' : ''}`;
+  }
+  const body = `${pageHead('Recovery codes', 'The way back in if you forget your password.')}<section class="panel">${content}</section>`;
+  return layout({ title: 'Recovery codes', body, info, signedIn: true, active: '/account' });
+}
+
 // ---------- Journal ----------
 function entryCard(e) {
   const d = asUtc(e.entry_at);
@@ -228,7 +290,7 @@ function entryCard(e) {
 </a></li>`;
 }
 
-function journalPage({ info, result, q, tag, hero, onThisDay, tags }) {
+function journalPage({ info, result, q, tag, hero, onThisDay, tags, needsCodes = false }) {
   const filters = q || tag;
   const search = `<form class="search" method="get" action="/" role="search">
   <label class="search-box">${icon('search')}<input type="search" name="q" value="${esc(q)}" placeholder="Search titles and text" aria-label="Search entries"></label>
@@ -271,7 +333,10 @@ function journalPage({ info, result, q, tag, hero, onThisDay, tags }) {
     : '<p class="muted small">Write <code>#work</code> or <code>#travel</code> anywhere in an entry to tag it.</p>'}</section>
 </aside>`;
 
-  const body = `${filters ? '' : heroHtml}
+  const reminder = needsCodes && !filters
+    ? alert('warn', `${icon('key')} <strong>Set up recovery codes.</strong> There is no password reset by email, so these codes are the only way back in if you forget your password. <a href="/account/recovery">Create them now</a>`)
+    : '';
+  const body = `${reminder}${filters ? '' : heroHtml}
 <div class="home-grid">
   <div class="home-main">${search}${active}${list}</div>
   ${side}
@@ -438,6 +503,6 @@ function messagePage({ info, signedIn = false, title, text }) {
 }
 
 module.exports = {
-  esc, signupPage, loginPage, accountPage, journalPage, entryFormPage, entryPage, deletePage, trashPage, calendarPage,
+  esc, signupPage, loginPage, accountPage, recoverPage, recoveryPage, journalPage, entryFormPage, entryPage, deletePage, trashPage, calendarPage,
   insightsPage, messagePage,
 };
