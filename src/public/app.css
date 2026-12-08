@@ -302,3 +302,19 @@ a.cal-cell:hover { border-color: var(--border); }
 .account-grid .form .btn { align-self: flex-start; margin-top: 12px; }
 .panel.danger { border-color: color-mix(in srgb, var(--bad) 35%, var(--border)); }
 .panel.danger h2 { color: var(--bad); }
+
+/* ---------- recovery codes ---------- */
+.codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px 16px; padding-left: 1.4em; margin: 16px 0; }
+.codes code { font-size: 1.05rem; letter-spacing: .04em; }
+.form.narrow { max-width: 420px; }
+.alert .icon { vertical-align: -3px; }
+
+/* ---------- show / hide password ---------- */
+.pw-wrap { position: relative; display: flex; }
+.pw-wrap input { flex: 1; min-width: 0; padding-right: 46px; }
+.pw-toggle { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
+.pw-toggle:hover { color: var(--text); background: var(--bg-2); }
+.pw-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pw-toggle:disabled { opacity: .4; cursor: not-allowed; }
+.pw-toggle .icon-eyeOff, .pw-toggle[aria-pressed="true"] .icon-eye { display: none; }
+.pw-toggle[aria-pressed="true"] .icon-eyeOff { display: block; }

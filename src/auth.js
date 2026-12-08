@@ -37,4 +37,20 @@ function createLoginLimiter({ max = 5, windowMs = 15 * 60 * 1000, now = Date.now
   };
 }
 
-module.exports = { hashPassword, verifyPassword, DUMMY_HASH, createLoginLimiter, COST };
+// ----- recovery codes -----
+// 16 characters from 30 easy-to-read ones (no 0/O, 1/I/L, U) = about 78 bits of chance,
+// far too many to guess, so a plain SHA-256 is enough to store them (unlike passwords).
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
+const crypto = require('node:crypto');
+
+function newRecoveryCodes(count = 8) {
+  return Array.from({ length: count }, () => {
+    const raw = Array.from({ length: 16 }, () => CODE_CHARS[crypto.randomInt(CODE_CHARS.length)]).join('');
+    return raw.match(/.{4}/g).join('-');
+  });
+}
+// "k7qm 2xpa-9trd wh4c" and "K7QM-2XPA-9TRD-WH4C" are the same code
+const normalizeCode = (code) => String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const codeHash = (code) => crypto.createHash('sha256').update(`recovery:${normalizeCode(code)}`).digest('hex');
+
+module.exports = { hashPassword, verifyPassword, DUMMY_HASH, createLoginLimiter, COST, newRecoveryCodes, normalizeCode, codeHash };

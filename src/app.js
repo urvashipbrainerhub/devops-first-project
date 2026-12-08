@@ -1,6 +1,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const auth = require('./auth');
 const views = require('./views');
 const { cleanDelta, plainText, DeltaError } = require('./delta');
@@ -17,6 +18,7 @@ const STATIC = {
   '/app.css': [PUBLIC, 'app.css', 'text/css'],
   '/editor.js': [PUBLIC, 'editor.js', 'text/javascript'],
   '/viewer.js': [PUBLIC, 'viewer.js', 'text/javascript'],
+  '/password.js': [PUBLIC, 'password.js', 'text/javascript'],
   '/vendor/quill/quill.js': [QUILL, 'quill.js', 'text/javascript'],
   '/vendor/quill/quill.snow.css': [QUILL, 'quill.snow.css', 'text/css'],
 };
@@ -28,6 +30,15 @@ function staticFile(pathname) {
   }
   return staticCache.get(pathname);
 }
+
+// Fingerprint of all static files. Pages link "/app.css?v=<fingerprint>", so a deploy that
+// changes a file also changes its URL, and browsers fetch the new one at once instead of
+// using a stale copy from their cache. Versioned URLs can then be cached for a year.
+const ASSET_VERSION = (() => {
+  const hash = crypto.createHash('sha256');
+  for (const p of Object.keys(STATIC)) hash.update(p).update(staticFile(p));
+  return hash.digest('hex').slice(0, 10);
+})();
 
 const COOKIE = 'session';
 const SESSION_MS = 8 * 60 * 60 * 1000;
@@ -122,6 +133,7 @@ function createApp(options = {}) {
   // SIGNUPS=closed stops new accounts (for example during abuse); existing users can still sign in.
   const signupsOpen = options.signups ?? (env.SIGNUPS || 'open') !== 'closed';
   const appInfo = {
+    assetVersion: ASSET_VERSION,
     version,
     environment: options.environment || env.APP_ENV || 'local',
     repo: options.repo || env.APP_REPO || 'urvashipbrainerhub/devops-first-project',
@@ -152,9 +164,9 @@ function createApp(options = {}) {
   const cookie = (req, value, maxAge) =>
     `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isHttps(req) ? '; Secure' : ''}`;
 
-  async function signIn(req, res, userId) {
+  async function signIn(req, res, userId, to = '/') {
     const token = await db.createSession(userId, SESSION_MS);
-    return redirect(res, '/', { 'Set-Cookie': cookie(req, token, SESSION_MS / 1000) });
+    return redirect(res, to, { 'Set-Cookie': cookie(req, token, SESSION_MS / 1000) });
   }
 
   // ---------- entries ----------
@@ -205,7 +217,7 @@ function createApp(options = {}) {
       }
     }
     if (method === 'GET' && STATIC[pathname]) {
-      res.writeHead(200, { 'Content-Type': `${STATIC[pathname][2]}; charset=utf-8`, 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+      res.writeHead(200, { 'Content-Type': `${STATIC[pathname][2]}; charset=utf-8`, 'Cache-Control': url.searchParams.get('v') === ASSET_VERSION ? 'public, max-age=31536000, immutable' : 'no-cache', 'X-Content-Type-Options': 'nosniff' });
       return res.end(staticFile(pathname));
     }
     if (method === 'GET' && pathname === '/favicon.ico') { res.writeHead(204); return res.end(); }
@@ -240,7 +252,31 @@ function createApp(options = {}) {
       if (!created) return fail('That username is taken. Pick another one.', 409);
       signupLimiter.fail(ip); // counts accounts made, not mistakes
       console.log('user account created');
-      return signIn(req, res, created.id);
+      return signIn(req, res, created.id, '/account/recovery?new=1');
+    }
+
+    // ----- forgot password: a one-time recovery code sets a new one -----
+    if (pathname === '/recover') {
+      if (user) return redirect(res, '/account/recovery');
+      const ip = clientIp(req);
+      if (method === 'GET') return sendHtml(res, 200, views.recoverPage({ info, locked: limiter.secondsLocked(ip) }));
+      const locked = limiter.secondsLocked(ip);
+      if (locked) return sendHtml(res, 429, views.recoverPage({ info, locked }), { 'Retry-After': String(locked) });
+      const form = await readForm(req, 4096);
+      const username = (form.get('username') || '').trim();
+      const fail = (error, status = 400) => sendHtml(res, status, views.recoverPage({ info, username, error, locked: limiter.secondsLocked(ip) }));
+      const problem = checkNewPassword(form.get('password') || '', form.get('confirm') || '');
+      if (problem) return fail(problem);
+      const found = username ? await db.findUser(username) : null;
+      const ok = found && auth.normalizeCode(form.get('code')).length === 16
+        && (await db.recoverAccount(found.id, auth.codeHash(form.get('code')), await auth.hashPassword(form.get('password'))));
+      if (!ok) {
+        limiter.fail(ip); // shares the lockout with wrong passwords
+        return fail("That username and recovery code don't match, or the code was already used.", limiter.secondsLocked(ip) ? 429 : 401);
+      }
+      limiter.reset(ip);
+      console.log('account recovered with a recovery code');
+      return signIn(req, res, found.id, '/account/recovery?recovered=1');
     }
 
     // ----- sign in / out -----
@@ -281,9 +317,25 @@ function createApp(options = {}) {
 
     // ----- account: change password, delete account -----
     if (pathname === '/account' && method === 'GET') {
-      const [account, totals] = await Promise.all([db.getUser(user.id), j.totals()]);
-      return page(200, views.accountPage({ info, account, totals, done: url.searchParams.get('done') }));
+      const [account, totals, codes] = await Promise.all([db.getUser(user.id), j.totals(), db.recoveryCodesLeft(user.id)]);
+      return page(200, views.accountPage({ info, account, totals, codes, done: url.searchParams.get('done') }));
     }
+    // Recovery codes: shown once, right after they are made. Making new ones needs the password,
+    // so someone with a stolen session can't make codes for themselves.
+    if (pathname === '/account/recovery') {
+      const codes = await db.recoveryCodesLeft(user.id);
+      const flags = { fresh: url.searchParams.has('new'), recovered: url.searchParams.has('recovered') };
+      if (method === 'GET') return page(200, views.recoveryPage({ info, codes, ...flags }));
+      const form = await readForm(req, 4096);
+      const account = await db.getUser(user.id);
+      if (!(await auth.verifyPassword(form.get('password') || '', account.password_hash))) {
+        return page(403, views.recoveryPage({ info, codes, error: 'Your password is not right.' }));
+      }
+      const plain = auth.newRecoveryCodes();
+      await db.replaceRecoveryCodes(user.id, plain.map(auth.codeHash));
+      return page(200, views.recoveryPage({ info, codes: { left: plain.length, total: plain.length }, plain }));
+    }
+
     if (pathname === '/account/password' && method === 'POST') {
       const form = await readForm(req, 4096);
       const account = await db.getUser(user.id);
@@ -313,15 +365,16 @@ function createApp(options = {}) {
       const tagParam = (url.searchParams.get('tag') || '').trim().toLowerCase();
       const tag = /^[\p{L}\p{M}\p{N}_-]{1,40}$/u.test(tagParam) ? tagParam : '';
       const pageNo = Math.max(1, parseInt(url.searchParams.get('page'), 10) || 1);
-      const [result, onThisDay, tags, days] = await Promise.all([
+      const [result, onThisDay, tags, days, codes] = await Promise.all([
         j.listEntries({ q, tag, page: pageNo }),
         j.onThisDay(today),
         j.tagCounts(20),
         j.activeDays(),
+        db.recoveryCodesLeft(user.id),
       ]);
       const streak = insights.streaks(days.map((d) => d.day), today);
       const hero = { today, greeting: insights.greeting(Number(localNowStr.slice(11, 13))), ...streak };
-      return page(200, views.journalPage({ info, q, tag, result, hero, onThisDay, tags }));
+      return page(200, views.journalPage({ info, q, tag, result, hero, onThisDay, tags, needsCodes: codes.left === 0 }));
     }
 
     if (pathname === '/insights' && method === 'GET') {

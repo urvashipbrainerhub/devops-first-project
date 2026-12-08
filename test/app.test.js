@@ -64,3 +64,13 @@ test('PUT is rejected with 405', async () => {
   const res = await fetch(`${app.base}/`, { method: 'PUT' });
   assert.equal(res.status, 405);
 });
+
+test('pages link static files with a content fingerprint, so a deploy never leaves stale CSS in browsers', async () => {
+  const html = await (await app.get('/')).text();
+  const [, v] = html.match(/href="\/app\.css\?v=([0-9a-f]{10})"/);
+  assert.ok(html.includes(`src="/password.js?v=${v}"`), 'scripts carry the same fingerprint');
+  const versioned = await app.get(`/app.css?v=${v}`);
+  assert.match(versioned.headers.get('cache-control'), /max-age=31536000, immutable/);
+  assert.equal((await app.get('/app.css')).headers.get('cache-control'), 'no-cache', 'unversioned: always check');
+  assert.equal((await app.get('/app.css?v=old')).headers.get('cache-control'), 'no-cache');
+});

@@ -25,6 +25,18 @@ describe('accounts', { skip: skipDb }, () => {
     assert.equal((await app.get('/setup')).headers.get('location'), '/signup', 'old setup links still work');
   });
 
+  test('password fields have a show/hide eye button', async () => {
+    for (const path of ['/login', '/signup', '/recover']) {
+      const html = await (await app.get(path)).text();
+      assert.match(html, /<span class="pw-wrap"><input id="password"[^>]*type="password"[^>]*><button class="pw-toggle" type="button" aria-label="Show password"/, path);
+      assert.match(html, /<script src="\/password\.js\?v=[0-9a-f]{10}" defer>/, path);
+    }
+    assert.doesNotMatch(await (await app.get('/login')).text(), /id="username"[^>]*><button/, 'not on the username');
+    const js = await app.get('/password.js');
+    assert.equal(js.status, 200);
+    assert.match(js.headers.get('content-type'), /javascript/);
+  });
+
   test('sign up checks the username and password', async () => {
     let res = await app.post('/signup', form('owner', 'short'), from('10.1.0.1'));
     assert.equal(res.status, 400);

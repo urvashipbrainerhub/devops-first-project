@@ -100,6 +100,7 @@ Nothing is rebuilt. Production rollbacks also need approval. The next merge to `
 | Sign up | `/signup` | Anyone can create an account (username unique ignoring capitals, password 12–72 characters, hashed with bcrypt cost 12). At most 5 new accounts per IP per hour; `SIGNUPS=closed` turns it off |
 | Sign in | `/login` | Each user signs in to **their own** journal. No password reset |
 | Account | `/account` | Change password (signs out your other devices) or delete the account with all its entries |
+| Recovery codes | `/account/recovery`, `/recover` | 8 one-time codes, made with your password and shown once (only SHA-256 hashes are stored). "Forgot your password?" on the login page: username + code + new password; the code is used up and every session ends. Wrong codes share the login lockout |
 | Journal | `/` | Entries newest first, search in titles and text, 20 per page |
 | Entry | `/entries/new`, `/entries/:id`, `…/edit`, `…/delete` | Date and time, title, and a rich-text body (Quill: headings, bold/italic/underline/strike, colours, lists, checklists, quotes, alignment) |
 | Calendar | `/calendar` | Month view marking days with entries, coloured by mood; pick a day to read or write |
