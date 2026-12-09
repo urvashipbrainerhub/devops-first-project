@@ -4,3 +4,4 @@ test
 .github
 *.md
 .env
+infra/

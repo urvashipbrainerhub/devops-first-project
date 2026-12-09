@@ -1,0 +1,9 @@
+# Downloaded providers (re-downloaded by terraform init)
+.terraform/
+# State: maps code to real objects and can contain secret values. Never in Git.
+*.tfstate
+*.tfstate.*
+# Saved plans can contain secret values too
+*.tfplan
+crash.log
+# Commit these: .terraform.lock.hcl (exact provider versions) and terraform.tfvars (no secrets)

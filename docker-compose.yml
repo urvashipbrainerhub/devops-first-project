@@ -10,7 +10,7 @@ services:
       APP_TIMEZONE: Asia/Kolkata
       # Local-only database and password; the real ones live in Render, never in Git
       DATABASE_URL: postgres://journal:journal@db:5432/journal
-    # Optional extras (e.g. GITHUB_TOKEN) from .env, which Git ignores
+    # Optional extras (e.g. SIGNUPS=closed) from .env, which Git ignores
     env_file:
       - path: .env
         required: false
