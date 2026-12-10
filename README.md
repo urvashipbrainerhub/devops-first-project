@@ -14,6 +14,7 @@ with a managed PostgreSQL database.
 | `src/db.js` | PostgreSQL: migrations, users, sessions, and each user's entries |
 | `src/auth.js`, `src/delta.js` | bcrypt + login lockout; Quill Delta checks |
 | `src/insights.js` | Streaks, the year heatmap and #tag detection |
+| `src/prompts.js` | Daily writing prompts and entry templates (plain data) |
 | `src/public/` | CSS and the editor/viewer scripts |
 | `test/` | Tests with Node's built-in runner, against a real PostgreSQL |
 | `Dockerfile` | Small, non-root image with a health check |
@@ -105,7 +106,8 @@ Nothing is rebuilt. Production rollbacks also need approval. The next merge to `
 | Entry | `/entries/new`, `/entries/:id`, `…/edit`, `…/delete` | Date and time, title, and a rich-text body (Quill: headings, bold/italic/underline/strike, colours, lists, checklists, quotes, alignment) |
 | Calendar | `/calendar` | Month view marking days with entries, coloured by mood; pick a day to read or write |
 | Mood + #tags | entry form | Pick 😞🙁😐🙂😄; write `#work` anywhere and it becomes a tag you can filter by (`/?tag=work`) |
-| Home extras | `/` | Greeting, writing streak, **On this day** (same date in earlier years), tag list |
+| Home extras | `/` | Greeting, writing streak, **today's prompt** (a new question each day), **On this day** (same date in earlier years), tag list |
+| Prompts and templates | `/entries/new?prompt=N`, `?template=gratitude` | "Start from" on a new entry: blank, today's prompt (as a quote), or a template (Gratitude, Daily review, Workout). Each keeps its own browser draft |
 | Insights | `/insights` | Current/longest streak, words written, a 12-month heatmap, mood over 30 days, top tags |
 | Trash | `/trash` | Soft-deleted entries, with Restore |
 | Backup | `/export.json` | All of **your** entries (deleted ones too) as a JSON download |

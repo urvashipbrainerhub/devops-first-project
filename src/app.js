@@ -7,6 +7,7 @@ const views = require('./views');
 const { cleanDelta, plainText, DeltaError } = require('./delta');
 const { createDb } = require('./db');
 const insights = require('./insights');
+const prompts = require('./prompts');
 
 const startedAt = new Date();
 const version = process.env.APP_VERSION || require('../package.json').version;
@@ -373,7 +374,8 @@ function createApp(options = {}) {
         db.recoveryCodesLeft(user.id),
       ]);
       const streak = insights.streaks(days.map((d) => d.day), today);
-      const hero = { today, greeting: insights.greeting(Number(localNowStr.slice(11, 13))), ...streak };
+      const promptNo = prompts.promptIndex(today);
+      const hero = { today, greeting: insights.greeting(Number(localNowStr.slice(11, 13))), prompt: { n: promptNo, text: prompts.PROMPTS[promptNo] }, ...streak };
       return page(200, views.journalPage({ info, q, tag, result, hero, onThisDay, tags, needsCodes: codes.left === 0 }));
     }
 
@@ -415,12 +417,23 @@ function createApp(options = {}) {
 
     if (pathname === '/entries/new' && method === 'GET') {
       const day = url.searchParams.get('date');
-      const entryAt = day && validDay(day) ? `${day}T${localNowStr.slice(11)}` : localNowStr;
-      return page(200, views.entryFormPage({ info, mode: 'new', entry: { entry_at: entryAt, title: '' } }));
+      const date = day && validDay(day) ? day : null;
+      const entryAt = date ? `${date}T${localNowStr.slice(11)}` : localNowStr;
+      // ?template=gratitude or ?prompt=3 fills the editor with a starting point
+      const start = prompts.starter({ template: url.searchParams.get('template'), prompt: url.searchParams.get('prompt') });
+      const starters = {
+        date, active: start.key, todayPrompt: prompts.promptIndex(today),
+        templates: Object.entries(prompts.TEMPLATES).map(([id, t]) => ({ id, name: t.name, emoji: t.emoji })),
+      };
+      return page(200, views.entryFormPage({ info, mode: 'new', entry: { entry_at: entryAt, title: start.title, body_rich: start.body }, draftKey: start.key, starters }));
     }
     if (pathname === '/entries' && method === 'POST') {
-      const { draft, entry, error } = entryFromForm(await readForm(req, 1024 * 1024));
-      if (error) return page(400, views.entryFormPage({ info, mode: 'new', entry: draft, error }));
+      const form = await readForm(req, 1024 * 1024);
+      const { draft, entry, error } = entryFromForm(form);
+      if (error) {
+        const draftKey = /^(t-[a-z]{1,20}|p-\d{1,3})$/.test(form.get('draft_key') || '') ? form.get('draft_key') : '';
+        return page(400, views.entryFormPage({ info, mode: 'new', entry: draft, error, draftKey }));
+      }
       const { id } = await j.createEntry(entry);
       return redirect(res, `/entries/${id}?saved=1`);
     }
