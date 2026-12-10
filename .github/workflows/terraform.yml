@@ -1,0 +1,42 @@
+name: Terraform
+
+# Only runs when the infra code (or this file) changes
+on:
+  push:
+    branches: [main]
+    paths:
+      - "infra/**"
+      - ".github/workflows/terraform.yml"
+  pull_request:
+    paths:
+      - "infra/**"
+      - ".github/workflows/terraform.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.17.3 # same as local, so fmt agrees
+          terraform_wrapper: false
+
+      # Fails if any .tf file isn't formatted; fix locally with `terraform fmt`
+      - name: Format
+        run: terraform fmt -check -diff -recursive
+
+      # Downloads the provider from the lock file; no state, no token needed
+      - name: Init
+        run: terraform init -backend=false -input=false -lockfile=readonly
+
+      # Catches typos, wrong attribute names, bad references
+      - name: Validate
+        run: terraform validate
