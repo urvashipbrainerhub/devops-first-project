@@ -131,6 +131,11 @@ a.tag:hover .muted, .tag.is-active .muted { color: inherit; opacity: .75; }
 .hero-date { font-size: 0.85rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
 .hero-title { font-size: 2.3rem; margin: 4px 0 6px; }
 .hero-side { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.hero .prompt { margin-top: 12px; max-width: 46ch; font-family: var(--serif); font-size: 1.05rem; }
+.prompt a { color: var(--text); text-decoration-color: var(--accent); }
+.prompt a:hover { color: var(--accent); }
+.prompt-label { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; font-family: inherit; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); vertical-align: 2px; }
+.prompt-label .icon { width: 14px; height: 14px; }
 .streak { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 999px; background: var(--bg-2); color: var(--muted); font-size: 0.9rem; }
 .streak.is-on { background: var(--warn-bg); color: var(--warn); }
 .streak strong { font-size: 1.05rem; }
@@ -169,6 +174,11 @@ a.tag:hover .muted, .tag.is-active .muted { color: inherit; opacity: .75; }
 .trash-row form { margin: 0 0 0 auto; }
 
 /* ---------- entry form ---------- */
+.starters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 16px; }
+.starter { display: inline-flex; align-items: center; gap: 5px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 0.88rem; text-decoration: none; }
+.starter .icon { width: 15px; height: 15px; }
+.starter:hover { border-color: var(--accent); color: var(--accent); }
+.starter.is-active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .entry-form .row { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .field { display: flex; flex-direction: column; gap: 5px; font-weight: 600; font-size: 0.88rem; }
 .field input { font: inherit; font-weight: 400; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }

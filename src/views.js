@@ -54,6 +54,7 @@ const ICONS = {
   flame: '<path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-4 2.5-5.5.5 2 1.5 3 2.5 3.5 0-3-1-5.5 0-8z"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
+  bulb: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
   menu: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10.5 10.5 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
@@ -319,7 +320,8 @@ function journalPage({ info, result, q, tag, hero, onThisDay, tags, needsCodes =
   const heroHtml = `<section class="hero">
   <div><p class="hero-date">${esc(longDay(hero.today))}</p>
   <h1 class="hero-title">${esc(hero.greeting)}.</h1>
-  <p class="muted">${hero.wroteToday ? 'You have written today. Nice.' : 'How was your day? Write it down.'}</p></div>
+  <p class="muted">${hero.wroteToday ? 'You have written today. Nice.' : 'How was your day? Write it down.'}</p>
+  ${hero.prompt ? `<p class="prompt"><span class="prompt-label">${icon('bulb')}Today's prompt</span> <a href="/entries/new?prompt=${hero.prompt.n}">${esc(hero.prompt.text)}</a></p>` : ''}</div>
   <div class="hero-side">
     <span class="streak${hero.current ? ' is-on' : ''}" title="Days in a row with an entry">${icon('flame')}<strong>${hero.current}</strong> day streak</span>
     <a class="btn btn-primary" href="/entries/new">${icon('plus')}${hero.wroteToday ? 'Write another' : "Write today's entry"}</a>
@@ -349,12 +351,27 @@ function moodPicker(selected) {
   return `<fieldset class="mood-pick"><legend>Mood</legend>${opt('', '–', 'None')}${MOODS.map((m) => opt(m.v, m.e, m.l)).join('')}</fieldset>`;
 }
 
-function entryFormPage({ info, mode, entry, error }) {
+// "Start from" row on a new entry: blank, today's prompt, or a template. Keeps a picked day.
+function startersBar({ date, active, todayPrompt, templates }) {
+  const href = (extra) => `/entries/new${(() => { const s = new URLSearchParams({ ...(date ? { date } : {}), ...extra }).toString(); return s ? `?${s}` : ''; })()}`;
+  const chip = (key, extra, label) => `<a class="starter${key === active ? ' is-active' : ''}" href="${esc(href(extra))}"${key === active ? ' aria-current="true"' : ''}>${label}</a>`;
+  return `<nav class="starters" aria-label="Start from">
+  <span class="small muted">Start from:</span>
+  ${chip('', {}, 'Blank')}
+  ${chip(`p-${todayPrompt}`, { prompt: todayPrompt }, `${icon('bulb')}Today's prompt`)}
+  ${templates.map((t) => chip(`t-${t.id}`, { template: t.id }, `${t.emoji} ${esc(t.name)}`)).join('\n  ')}
+</nav>`;
+}
+
+function entryFormPage({ info, mode, entry, error, draftKey = '', starters = null }) {
   const isNew = mode === 'new';
   const action = isNew ? '/entries' : `/entries/${esc(entry.id)}`;
+  // Each starting point keeps its own browser draft, so picking a template never overwrites one
+  const key = isNew ? (draftKey ? `new:${draftKey}` : 'new') : entry.id;
   const body = `${pageHead(isNew ? 'New entry' : 'Edit entry', '')}
 ${alert('bad', error && esc(error))}
-<form id="entry-form" class="entry-form" method="post" action="${action}" data-draft-key="${isNew ? 'new' : esc(entry.id)}">
+${isNew && starters && !error ? startersBar(starters) : ''}
+<form id="entry-form" class="entry-form" method="post" action="${action}" data-draft-key="${esc(key)}">
   <div class="row">
     <label class="field field-when">When<input type="datetime-local" name="entry_at" required value="${esc(entry.entry_at)}"></label>
     <label class="field field-title">Title<input name="title" maxlength="200" value="${esc(entry.title)}" placeholder="Give it a title"></label>
@@ -363,7 +380,7 @@ ${alert('bad', error && esc(error))}
   <div class="editor-wrap"><div id="editor"></div></div>
   <div class="editor-foot small muted"><span id="word-count">0 words</span><span id="draft-status"></span><span>Tip: add <code>#tags</code> in the text · <kbd>Ctrl</kbd>+<kbd>S</kbd> saves</span></div>
   <noscript><p class="alert alert-warn">The editor needs JavaScript turned on.</p></noscript>
-  <input type="hidden" id="body_rich" name="body_rich">
+  <input type="hidden" id="body_rich" name="body_rich">${isNew && draftKey ? `\n  <input type="hidden" name="draft_key" value="${esc(draftKey)}">` : ''}
   ${jsonBlock('delta-data', entry.body_rich || { ops: [{ insert: '\n' }] })}
   <div class="actions"><button class="btn btn-primary" type="submit">${isNew ? 'Save entry' : 'Save changes'}</button>
   <a class="btn btn-quiet" href="${isNew ? '/' : `/entries/${esc(entry.id)}`}">Cancel</a></div>
